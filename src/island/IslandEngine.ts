@@ -90,6 +90,9 @@ export interface IslandSave {
   farm: ReturnType<PastoralEngine['toSaveData']>;
 }
 
+const DETAIL_LAYER = 4;
+const _detailPos = new THREE.Vector3();
+
 function detectSoftwareWebGL(): boolean {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -158,6 +161,12 @@ export class IslandEngine {
   /** 各區的點光源（燈籠、爐火、路燈）：白天全部關掉，省下每個像素的計算 */
   private pointLights: THREE.PointLight[] = [];
   private pointLightsOn: boolean | null = null;
+  /** 遠處細節：各區的小物件清單（定時重新整理），和下次檢查的倒數 */
+  private details: { mesh: THREE.Mesh; r: number; zone: ZoneId }[] = [];
+  private detailListTimer = 0;
+  private detailTimer = 0;
+  /** 測試用：關掉遠處細節省略 */
+  detailCullEnabled = true;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -652,6 +661,7 @@ export class IslandEngine {
     this.decor.update(dt, time, this.dayNight.nightFactor);
 
     this.syncPointLights();
+    this.cullDetails(dt);
     this.renderer.render(this.scene, this.camera);
     this.onsen.postRender();
     this.cafe.postRender();
@@ -897,6 +907,43 @@ export class IslandEngine {
     this.pointLights.forEach((l) => {
       l.visible = on;
     });
+  }
+
+  /**
+   * 遠處的小東西（欄杆、石頭、小盆栽……）在畫面上只有幾個像素，卻各要畫一次，
+   * 是內建顯示卡和手機卡頓的主因。沒在看的區域，把太小的物件移到另一個圖層先不畫。
+   * 只改圖層、不動 visible，遊戲本身的顯示切換不受影響。
+   */
+  private cullDetails(dt: number): void {
+    this.detailListTimer -= dt;
+    if (this.detailListTimer <= 0) {
+      this.detailListTimer = 3;
+      this.details.forEach((d) => d.mesh.layers.set(0));
+      this.details = [];
+      (Object.keys(this.zones) as ZoneId[]).forEach((zone) => {
+        this.zones[zone].scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh || (o as THREE.InstancedMesh).isInstancedMesh || !mesh.geometry) return;
+          if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+          const r = (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.matrixWorld.getMaxScaleOnAxis();
+          if (r > 0 && r < 2.5) this.details.push({ mesh, r, zone });
+        });
+      });
+      this.detailTimer = 0;
+    }
+    this.detailTimer -= dt;
+    if (this.detailTimer > 0) return;
+    this.detailTimer = 0.25;
+    const k = this.detailCullEnabled ? QUALITY_SPECS[this.quality].detailCull : 0;
+    const cam = this.camera.position;
+    for (const d of this.details) {
+      let hide = false;
+      if (k > 0 && d.zone !== this.focus) {
+        d.mesh.getWorldPosition(_detailPos);
+        hide = d.r < k * cam.distanceTo(_detailPos);
+      }
+      d.mesh.layers.set(hide ? DETAIL_LAYER : 0);
+    }
   }
 
   /** 太卡時（使用者沒自己選畫質）自動降一級 */

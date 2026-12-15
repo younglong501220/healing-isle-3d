@@ -18,12 +18,14 @@ export interface QualitySpec {
   particles: number;
   /** 海浪幾幀更新一次 */
   oceanEvery: number;
+  /** 遠處小東西：看起來小於這個比例（半徑÷距離）就先不畫 */
+  detailCull: number;
 }
 
 export const QUALITY_SPECS: Record<Quality, QualitySpec> = {
-  high: { maxPixelRatio: 2, shadows: true, shadowSize: 2048, particles: 1, oceanEvery: 1 },
-  medium: { maxPixelRatio: 1.5, shadows: true, shadowSize: 1024, particles: 0.65, oceanEvery: 2 },
-  low: { maxPixelRatio: 1, shadows: false, shadowSize: 512, particles: 0.35, oceanEvery: 4 },
+  high: { maxPixelRatio: 2, shadows: true, shadowSize: 2048, particles: 1, oceanEvery: 1, detailCull: 0.004 },
+  medium: { maxPixelRatio: 1.5, shadows: true, shadowSize: 1024, particles: 0.65, oceanEvery: 2, detailCull: 0.007 },
+  low: { maxPixelRatio: 1, shadows: false, shadowSize: 512, particles: 0.35, oceanEvery: 4, detailCull: 0.011 },
 };
 
 const KEY = 'healing-isle-3d:quality';
