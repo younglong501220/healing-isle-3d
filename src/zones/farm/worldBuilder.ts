@@ -456,7 +456,7 @@ export function buildMansionStage3(maxAnisotropy: number): {
   finial.position.set(1.5, 7.35, -3.55);
   g.add(finial);
 
-  const plaqueTex = createSignTexture('世外桃源', '#7b1f17', '#ffdf70', '#f0b83a', maxAnisotropy);
+  const plaqueTex = createSignTexture('田園宅院', '#7b1f17', '#ffdf70', '#f0b83a', maxAnisotropy);
   const plaque = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.65, 0.12), [
     clayMat('#d49a28', false, { metalness: 0.45, roughness: 0.35 }),
     clayMat('#d49a28', false, { metalness: 0.45, roughness: 0.35 }),
@@ -1102,7 +1102,7 @@ export function createZhangFeiActor(maxAnisotropy: number): {
   rim.position.set(0.28, 0.94, 0);
   g.add(rim);
 
-  const labelTex = createSignTexture('酒', '#d43a2e', '#fff4d4', '#f2bd48', maxAnisotropy);
+  const labelTex = createSignTexture('果', '#d43a2e', '#fff4d4', '#f2bd48', maxAnisotropy);
   const label = new THREE.Mesh(
     new THREE.PlaneGeometry(0.32, 0.26),
     new THREE.MeshBasicMaterial({ map: labelTex })

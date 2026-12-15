@@ -4,6 +4,8 @@ import {
   FocusView,
   IslandZone,
   ZoneHost,
+  PANTRY_META,
+  PantryId,
   projectZonePoint,
 } from '../../island/host';
 import { clayMat, disposeObject3D, enableShadows } from './materials';
@@ -28,12 +30,17 @@ import {
   buildMansionStage3,
   createChickenMesh,
   createCropMesh,
-  createGuanYuActor,
   createVillagerMesh,
-  createZhangFeiActor,
-  createZhugeLiangActor,
   type StreamRippleMesh,
 } from './worldBuilder';
+import { createBrewerIslander, createTeaIslander, createWoodcutterIslander } from './islanders';
+
+/** 收成時送進全島食材庫的量 */
+const PANTRY_FROM_CROP: Record<CropId, { id: PantryId; n: number }> = {
+  cabbage: { id: 'cabbage', n: 2 },
+  pumpkin: { id: 'pumpkin', n: 1 },
+  lingzhi: { id: 'mushroom', n: 1 },
+};
 
 interface FarmPlot {
   index: number;
@@ -505,6 +512,8 @@ export class PastoralEngine implements IslandZone {
     this.coins += coinsEarned;
     this.food += spec.rewardFood;
     this.prosperity += 8;
+    const pantryGain = PANTRY_FROM_CROP[plot.cropType];
+    this.host.pantry.add(pantryGain.id, pantryGain.n);
 
     if (plot.cropsMeshGroup) {
       plot.group.remove(plot.cropsMeshGroup);
@@ -517,7 +526,7 @@ export class PastoralEngine implements IslandZone {
 
     _tempOrigin.copy(plot.pos).add(new THREE.Vector3(0, 0.5, 0));
     this.spawnParticles(_tempOrigin, '#ffd84d', 14, 'sparkle');
-    this.emitFloatingText(plot.pos, `+${coinsEarned} 銅錢  +${spec.rewardFood}糧`, true);
+    this.emitFloatingText(plot.pos, `+${coinsEarned}  ${PANTRY_META[pantryGain.id].emoji}+${pantryGain.n}`, true);
     this.sound.playCoinChime();
     this.emitHudState();
     return true;
@@ -590,10 +599,11 @@ export class PastoralEngine implements IslandZone {
     this.coins += reward;
     this.food += 1;
     this.prosperity += 5;
+    this.host.pantry.add('egg', 1);
 
     _tempOrigin.copy(eggObj.group.position).add(new THREE.Vector3(0, 0.35, 0));
     this.spawnParticles(_tempOrigin, '#ffe159', 10, 'sparkle');
-    this.emitFloatingText(eggObj.group.position, `🥚 拾蛋 +${reward}銅錢`, true);
+    this.emitFloatingText(eggObj.group.position, `🥚+1  +${reward}`, true);
     this.sound.playCoinChime();
     this.emitHudState();
   }
@@ -685,7 +695,7 @@ export class PastoralEngine implements IslandZone {
 
     _tempOrigin.copy(chestGroup.position).add(new THREE.Vector3(0, 0.5, 0));
     this.spawnParticles(_tempOrigin, '#ffe159', 14, 'sparkle');
-    this.emitFloatingText(chestGroup.position, '🎁 諸葛錦囊寶箱出現！', true);
+    this.emitFloatingText(chestGroup.position, '🎁 雲伯的福袋出現了！', true);
   }
 
   private openZhugeChest(chestObj: ChestItem): void {
@@ -708,8 +718,8 @@ export class PastoralEngine implements IslandZone {
 
     const tip = ZHUGE_TIPS[Math.floor(Math.random() * ZHUGE_TIPS.length)];
     this.callbacks.onOpenModal({
-      seal: '臥龍錦囊',
-      title: `開啟錦囊！獲得 ${bonus} 銅錢`,
+      seal: '雲伯福袋',
+      title: `打開福袋！獲得 ${bonus} 金幣`,
       body: tip,
     });
   }
@@ -813,7 +823,7 @@ export class PastoralEngine implements IslandZone {
 
     if (acted === 0) {
       _tempOrigin.set(0, 1.5, 3.5);
-      this.emitFloatingText(_tempOrigin, '銅錢不足或作物尚在生長中~', false);
+      this.emitFloatingText(_tempOrigin, '金幣不足，或作物還在長喔～', false);
     }
   }
 
@@ -834,7 +844,7 @@ export class PastoralEngine implements IslandZone {
     };
   }
 
-  /** 讀取存檔：依序升級宅邸、邀請名將、補齊雞隻、種回作物，再還原銅錢與數值 */
+  /** 讀取存檔：依序升級宅邸、邀請島民、補齊雞隻、種回作物，再還原金幣與數值 */
   public applySaveData(d: ReturnType<PastoralEngine['toSaveData']> | null): boolean {
     if (!d || d.v !== 1) return false;
     const self = this as unknown as { callbacks: EngineCallbacks };
@@ -902,15 +912,15 @@ export class PastoralEngine implements IslandZone {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     if (next.id === 'guanyu') {
-      const actor = createGuanYuActor();
+      const actor = createWoodcutterIslander();
       this.worldGroup.add(actor.group);
       this.guanyuActor = { ...actor, chopTimer: 0, didChop: false };
     } else if (next.id === 'zhangfei') {
-      const actor = createZhangFeiActor(maxAniso);
+      const actor = createBrewerIslander();
       this.worldGroup.add(actor.group);
       this.zhangfeiActor = { ...actor, bubbleTimer: 0, wineIncomeTimer: 0 };
     } else if (next.id === 'zhugeliang') {
-      const actor = createZhugeLiangActor();
+      const actor = createTeaIslander();
       this.worldGroup.add(actor.group);
       this.zhugeliangActor = { ...actor, chestTimer: 9.5 };
     }
@@ -918,7 +928,7 @@ export class PastoralEngine implements IslandZone {
     this.sound.playFanfare();
     this.emitHudState();
     this.callbacks.onOpenModal({
-      seal: '名將隱居',
+      seal: '島民來訪',
       title: `${next.name} 欣然赴約！`,
       body: next.quote,
     });
@@ -946,9 +956,9 @@ export class PastoralEngine implements IslandZone {
     } else if (this.mansionStage === 3 && !this.finalModalShown) {
       this.finalModalShown = true;
       this.callbacks.onOpenModal({
-        seal: '世外桃源',
-        title: '【三國隱世豪華大宅】氣派落成！',
-        body: '「烽火連天與我無關，日進斗金有滋有味！」雙層飛簷閣樓與溪上亭台水榭已成，全園收益再躍升為三倍！',
+        seal: '島嶼宅院',
+        title: '【海風豪華宅院】氣派落成！',
+        body: '雙層飛簷閣樓與溪上涼亭都蓋好了，海風吹進院子，全園收益提升為三倍！',
       });
     }
 
@@ -1004,7 +1014,7 @@ export class PastoralEngine implements IslandZone {
         this.harvestPlot(plot);
       } else if (!plot.cropType) {
         if (!this.plantPlot(plot, this.selectedCrop)) {
-          this.emitFloatingText(plot.pos, '銅錢不夠播種這項作物喔！', false);
+          this.emitFloatingText(plot.pos, '金幣不夠買這種種子喔！', false);
         }
       } else {
         const pct = Math.min(99, Math.floor(plot.progress * 100));
@@ -1237,7 +1247,7 @@ export class PastoralEngine implements IslandZone {
         e.mesh.position.y = 0.14 + Math.sin(e.phase) * 0.03;
       });
 
-      // 6. Three Kingdoms guests animations
+      // 6. 島民動畫
       if (this.guanyuActor) {
         const gy = this.guanyuActor;
         gy.chopTimer += dt * 2.6;
@@ -1267,7 +1277,7 @@ export class PastoralEngine implements IslandZone {
             28 * MANSION_STAGES[this.mansionStage].multiplier * (this.guests.guanyu ? 1.3 : 1)
           );
           this.coins += wineCoins;
-          this.emitFloatingText(zf.group.position, `🍶 醇香美酒 +${wineCoins}銅錢`, true);
+          this.emitFloatingText(zf.group.position, `🍑 果露賣出 +${wineCoins}`, true);
           this.emitHudState();
         }
       }
@@ -1314,6 +1324,11 @@ export class PastoralEngine implements IslandZone {
       }
 
     }
+  }
+
+  public visitorSpend(): number {
+    const guests = Object.values(this.guests).filter(Boolean).length;
+    return Math.round(4 + this.mansionStage * 4 + guests * 2);
   }
 
   public postRender(): void {

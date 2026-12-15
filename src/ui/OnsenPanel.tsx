@@ -55,6 +55,7 @@ export function OnsenPanel({ hud, coins, engine }: Props) {
           <span className={tidyLow ? 'text-[#d9482b]' : ''}>🍂 整潔 {hud.tidiness}%</span>
         </StatChip>
         <StatChip>🧾 維護費 {hud.upkeepCost}（{Math.ceil(hud.upkeepSecondsLeft)} 秒後）</StatChip>
+        <StatChip>🍡 點心賣出 {hud.snacksSold}</StatChip>
         {hud.isStackingBonus && <StatChip>🐹 疊疊樂加成中</StatChip>}
         {hud.yuzuFeverTimer > 0 && <StatChip>🍊 柚子祭 {Math.ceil(hud.yuzuFeverTimer)} 秒</StatChip>}
       </div>

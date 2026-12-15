@@ -350,6 +350,29 @@ export function createDishMesh(
     );
     berry.position.y = 0.2;
     g.add(berry);
+  } else if (recipeId === 'omelette') {
+    const egg = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.55 }),
+    );
+    egg.scale.set(1.25, 0.38, 0.8);
+    egg.position.y = 0.07;
+    g.add(egg);
+    [-0.06, 0.05].forEach((x) => {
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.7 }),
+      );
+      cap.position.set(x, 0.12, 0.02);
+      g.add(cap);
+    });
+    const leaf = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 8, 6),
+      new THREE.MeshStandardMaterial({ color: 0x86c06c, roughness: 0.7 }),
+    );
+    leaf.scale.y = 0.3;
+    leaf.position.set(0.15, 0.05, 0.08);
+    g.add(leaf);
   } else {
     const bowl = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.11, 0.12, 12),
@@ -359,7 +382,10 @@ export function createDishMesh(
     g.add(bowl);
     const soup = new THREE.Mesh(
       new THREE.CylinderGeometry(0.15, 0.15, 0.03, 12),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25 }),
+      new THREE.MeshStandardMaterial({
+        color: recipeId === 'pumpkinsoup' ? 0xf97316 : 0xfbbf24,
+        roughness: 0.25,
+      }),
     );
     soup.position.y = 0.12;
     g.add(soup);

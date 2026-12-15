@@ -6,11 +6,14 @@ const ZONES: { id: ZoneId; emoji: string; name: string; desc: string }[] = [
   { id: 'farm', emoji: '🌾', name: '田園宅院', desc: '播種收成、養雞撿蛋、擴建宅院' },
 ];
 
-export function OverviewPanel({ onGo }: { onGo: (id: ZoneId) => void }) {
+export function OverviewPanel({ onGo, visitors, toursDone }: { onGo: (id: ZoneId) => void; visitors: number; toursDone: number }) {
   return (
     <div className="flex flex-col gap-1.5">
       <p className="m-0 px-1 text-[12px] font-bold text-[#785842]">
         三個區域共用同一個錢包。點下面的區域，或直接點島上的區域前往。
+      </p>
+      <p className="m-0 px-1 text-[12px] font-bold text-[#785842]">
+        🎒 島上遊客 {visitors} 位，會走過三座橋逛每一區消費。已有 {toursDone} 位逛完全島。
       </p>
       <div className="scroll-thin flex gap-2 overflow-x-auto px-0.5 pt-1 pb-1">
         {ZONES.map((z) => (

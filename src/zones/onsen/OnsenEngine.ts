@@ -183,6 +183,10 @@ export class OnsenEngine implements IslandZone {
   private isDisposed = false;
   private spawnTimeouts: number[] = [];
 
+  // 點心攤：用田園送來的雞蛋、南瓜做溫泉蛋與南瓜糰子，賣給泡湯的客人
+  private snackTimer = 9;
+  private snacksSold = 0;
+
   constructor(
     host: ZoneHost,
     callbacks: {
@@ -312,6 +316,7 @@ export class OnsenEngine implements IslandZone {
     this.updateEconomyAndFever(dt);
     this.updateMaintenanceAndCleanliness(dt);
     this.updateCaretakerAI(dt, elapsed);
+    this.updateSnackStall(dt);
 
     this.guestSpawnTimer -= dt;
     if (this.guestSpawnTimer <= 0) {
@@ -956,6 +961,40 @@ export class OnsenEngine implements IslandZone {
     }
   }
 
+  private updateSnackStall(dt: number): void {
+    this.snackTimer -= dt;
+    if (this.snackTimer > 0) return;
+    this.snackTimer = 11 + Math.random() * 4;
+    const soakers = this.guests.filter((g) => g.state === 'SOAKING' || g.state === 'RESTING');
+    if (soakers.length === 0) return;
+    const pantry = this.host.pantry;
+    let label = '';
+    let gain = 0;
+    if (pantry.take({ pumpkin: 1 })) {
+      label = '🎃 南瓜糰子';
+      gain = 34;
+    } else if (pantry.take({ egg: 1 })) {
+      label = '🥚 溫泉蛋';
+      gain = 20;
+    } else {
+      return;
+    }
+    const paid = this.addCoins(gain * this.getCoinMultiplier());
+    this.snacksSold++;
+    const who = soakers[Math.floor(Math.random() * soakers.length)];
+    this.spawnHeartParticle(who.mesh.position);
+    this.spawnPopupBadge(
+      who.mesh.position.clone().add(new THREE.Vector3(0, 1.1, 0)),
+      `${label} +${paid}`,
+      '#FFF4C2',
+      '#9C4221',
+    );
+  }
+
+  public visitorSpend(): number {
+    return Math.round(5 + this.stars * 2 + (this.yuzuLevel + this.teaLevel + this.chairLevel));
+  }
+
   private addCoins(amount: number): number {
     const val = Math.max(1, Math.round(amount));
     this.coins += val;
@@ -1163,6 +1202,7 @@ export class OnsenEngine implements IslandZone {
       isStackingBonus: this.isStackingBonus,
       maxStackHeight: this.maxStackHeight,
       soundEnabled: this.audio.enabled,
+      snacksSold: this.snacksSold,
     });
   }
 
@@ -1181,6 +1221,7 @@ export class OnsenEngine implements IslandZone {
       ambientMess: this.ambientMess,
       isNight: this.isNight,
       maxStackHeight: this.maxStackHeight,
+      snacksSold: this.snacksSold,
     };
   }
 
@@ -1195,6 +1236,7 @@ export class OnsenEngine implements IslandZone {
     this.ambientMess = d.ambientMess;
     this.isNight = d.isNight;
     this.maxStackHeight = d.maxStackHeight;
+    this.snacksSold = typeof d.snacksSold === 'number' ? d.snacksSold : 0;
     const clamp = (n: number) => Math.min(this.maxFacilityLevel, Math.max(0, n | 0));
     for (let lv = 1; lv <= clamp(d.yuzuLevel); lv++) { this.yuzuLevel = lv; this.facilities.buildOrUpgradeYuzuBath(lv); }
     for (let lv = 1; lv <= clamp(d.teaLevel); lv++) { this.teaLevel = lv; this.facilities.buildOrUpgradeTeaStall(lv); }

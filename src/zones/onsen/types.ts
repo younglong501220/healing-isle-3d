@@ -32,6 +32,7 @@ export interface HudSnapshot {
   isStackingBonus: boolean;
   maxStackHeight: number;
   soundEnabled: boolean;
+  snacksSold: number;
 }
 
 export const FACILITY_COSTS = {

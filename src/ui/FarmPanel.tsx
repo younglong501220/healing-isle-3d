@@ -28,6 +28,7 @@ export function FarmPanel({ hud, coins, engine }: Props) {
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <StatChip>🥚 雞蛋 {hud.food}</StatChip>
+        <StatChip>🧺 收成的白菜、南瓜、香菇和雞蛋會送到島上的食材箱</StatChip>
         <StatChip>✨ 繁榮度 {hud.prosperity}</StatChip>
         <StatChip>🏡 {stage.name}</StatChip>
         <StatChip>🐔 {hud.chickenCount}/{hud.maxChickens}</StatChip>

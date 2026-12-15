@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { IslandEngine, type IslandHud, type IslandSave } from './island/IslandEngine';
-import type { FocusId, ZoneId } from './island/host';
+import { PANTRY_META, type FocusId, type PantryId, type ZoneId } from './island/host';
 import type { HudSnapshot as OnsenHud } from './zones/onsen/types';
 import type { GameSnapshot as CafeHud } from './zones/cafe/constants';
 import type { GameHudState as FarmHud, ModalInfo as FarmModal } from './zones/farm/types';
@@ -86,7 +86,7 @@ export default function App() {
         onOnsenHud: setOnsenHud,
         onCafeHud: setCafeHud,
         onFarmHud: setFarmHud,
-        onFarmFloatingText: (x, y, text, isGold) => {
+        onFloatingText: (x, y, text, isGold) => {
           const id = ++idRef.current;
           setFloats((prev) => [...prev.slice(-14), { id, x, y, text, isGold }]);
           window.setTimeout(() => setFloats((prev) => prev.filter((f) => f.id !== id)), 1350);
@@ -134,6 +134,7 @@ export default function App() {
   const engine = engineRef.current;
   const focus = island?.focus ?? 'island';
   const coins = island?.coins ?? 0;
+  const pantry = island?.pantry ?? { cabbage: 0, pumpkin: 0, mushroom: 0, egg: 0 };
   const phase = island ? PHASE_META[island.phase] : PHASE_META.day;
 
   return (
@@ -162,6 +163,9 @@ export default function App() {
           <span className="hidden text-[15px] font-black whitespace-nowrap sm:inline">🏝️ 療癒島嶼</span>
           <span data-testid="coins" className="rounded-xl bg-[#fff4c2] px-2 py-0.5 text-[15px] font-black text-[#c2620c] tabular-nums">
             💰 {coins}
+          </span>
+          <span data-testid="pantry" title="田園食材（咖啡吧和溫泉會用到）" className="text-[12.5px] font-bold whitespace-nowrap tabular-nums">
+            {(Object.keys(PANTRY_META) as PantryId[]).map((id) => `${PANTRY_META[id].emoji}${pantry[id]}`).join(' ')}
           </span>
           <button
             type="button"
@@ -232,9 +236,9 @@ export default function App() {
         </div>
         {dockOpen && (
           <div className="pointer-events-auto w-full max-w-[980px] rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm">
-            {focus === 'island' && <OverviewPanel onGo={(id: ZoneId) => go(id)} />}
+            {focus === 'island' && <OverviewPanel onGo={(id: ZoneId) => go(id)} visitors={island?.visitors ?? 0} toursDone={island?.toursDone ?? 0} />}
             {focus === 'onsen' && <OnsenPanel hud={onsenHud} coins={coins} engine={engine?.onsen ?? null} />}
-            {focus === 'cafe' && <CafePanel hud={cafeHud} coins={coins} engine={engine?.cafe ?? null} />}
+            {focus === 'cafe' && <CafePanel hud={cafeHud} coins={coins} engine={engine?.cafe ?? null} pantry={pantry} />}
             {focus === 'farm' && <FarmPanel hud={farmHud} coins={coins} engine={engine?.farm ?? null} />}
           </div>
         )}

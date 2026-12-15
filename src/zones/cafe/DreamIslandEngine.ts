@@ -17,6 +17,7 @@ import {
   GameSnapshot,
   RECIPES,
   RecipeId,
+  FARM_RECIPES,
   TimeOfDayPhase,
   UPGRADE_COSTS,
   UpgradeId,
@@ -1216,6 +1217,11 @@ export class DreamIslandEngine implements IslandZone {
         return;
       }
     }
+    if (recipe.pantry && !this.host.pantry.has(recipe.pantry)) {
+      this.callbacks.onToast('🌾 田園食材不夠！先去田園宅院收成、撿雞蛋吧～');
+      return;
+    }
+    if (recipe.pantry) this.host.pantry.take(recipe.pantry);
 
     for (const [k, amt] of Object.entries(recipe.cost)) {
       const cropKey = k as CropId;
@@ -1274,9 +1280,16 @@ export class DreamIslandEngine implements IslandZone {
       availableSeats[Math.floor(Math.random() * availableSeats.length)];
     pick.seat.occupied = true;
 
-    const recipeKeys = Object.keys(RECIPES) as RecipeId[];
+    // 田園料理只有在食材庫備得出來時才會被點，避免點了做不出來
+    const farmReady = FARM_RECIPES.filter((id) => {
+      const p = RECIPES[id].pantry;
+      return p ? this.host.pantry.has(p) : true;
+    });
+    const baseKeys = (Object.keys(RECIPES) as RecipeId[]).filter((id) => !FARM_RECIPES.includes(id));
     const wantRecipe =
-      recipeKeys[Math.floor(Math.random() * recipeKeys.length)];
+      farmReady.length > 0 && Math.random() < 0.4
+        ? farmReady[Math.floor(Math.random() * farmReady.length)]
+        : baseKeys[Math.floor(Math.random() * baseKeys.length)];
     const model = createAnimalCustomer(0.94);
 
     model.root.position.set((Math.random() - 0.5) * 1.4, 0.1, 10.5);
@@ -1369,6 +1382,11 @@ export class DreamIslandEngine implements IslandZone {
   }
 
   // ==================== 存檔 ====================
+  public visitorSpend(): number {
+    const ups = Object.values(this.upgrades).filter(Boolean).length;
+    return Math.round(5 + this.stars * 2 + ups);
+  }
+
   toSaveData() {
     return {
       v: 1 as const,
@@ -2075,6 +2093,8 @@ export class DreamIslandEngine implements IslandZone {
       pasta: 0,
       cake: 0,
       soup: 0,
+      pumpkinsoup: 0,
+      omelette: 0,
     };
     this.readyDishes.forEach((d) => {
       readyDishCounts[d.recipeId]++;

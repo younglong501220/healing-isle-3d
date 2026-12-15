@@ -10,16 +10,18 @@ import {
 } from '../zones/cafe/constants';
 import type { DreamIslandEngine } from '../zones/cafe/DreamIslandEngine';
 import { ActionButton, StatChip } from './ActionButton';
+import { PANTRY_META, type PantryId } from '../island/host';
 
 interface Props {
   hud: GameSnapshot | null;
   coins: number;
   engine: DreamIslandEngine | null;
+  pantry: Record<PantryId, number>;
 }
 
 type Tab = 'garden' | 'kitchen' | 'upgrades';
 
-export function CafePanel({ hud, coins, engine }: Props) {
+export function CafePanel({ hud, coins, engine, pantry }: Props) {
   const [tab, setTab] = useState<Tab>('kitchen');
   const [showAchievements, setShowAchievements] = useState(false);
   if (!hud || !engine) return null;
@@ -97,8 +99,14 @@ export function CafePanel({ hud, coins, engine }: Props) {
         {tab === 'kitchen' &&
           (Object.keys(RECIPES) as RecipeId[]).map((id) => {
             const r = RECIPES[id];
-            const canCook = (Object.keys(r.cost) as CropId[]).every((c) => hud.inventory[c] >= (r.cost[c] ?? 0));
-            const costText = (Object.keys(r.cost) as CropId[]).map((c) => `${CROPS[c].emoji}${r.cost[c]}`).join(' ');
+            const pantryCost = r.pantry ?? {};
+            const canCook =
+              (Object.keys(r.cost) as CropId[]).every((c) => hud.inventory[c] >= (r.cost[c] ?? 0)) &&
+              (Object.keys(pantryCost) as PantryId[]).every((p) => pantry[p] >= (pantryCost[p] ?? 0));
+            const costText = [
+              ...(Object.keys(r.cost) as CropId[]).map((c) => `${CROPS[c].emoji}${r.cost[c]}`),
+              ...(Object.keys(pantryCost) as PantryId[]).map((p) => `${PANTRY_META[p].emoji}${pantryCost[p]}`),
+            ].join(' ');
             const cooking = hud.activeCookRecipe === id;
             return (
               <ActionButton

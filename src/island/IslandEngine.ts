@@ -10,6 +10,9 @@ import type { GameHudState as FarmHud, ModalInfo as FarmModal } from '../zones/f
 import {
   DayNightInfo,
   FocusId,
+  Pantry,
+  PANTRY_META,
+  type PantryId,
   IslandZone,
   TimeOfDayPhase,
   Wallet,
@@ -17,6 +20,7 @@ import {
   ZoneId,
 } from './host';
 import { buildBridge, buildIslet, buildPlaza } from './terrain';
+import { IslandVisitors, type ZoneRoute } from './visitors';
 
 export const DAY_NIGHT_DURATION = 300;
 export const START_COINS = 200;
@@ -51,6 +55,9 @@ export interface IslandHud {
   cycleProgress: number;
   nightFactor: number;
   soundEnabled: boolean;
+  pantry: Record<PantryId, number>;
+  visitors: number;
+  toursDone: number;
 }
 
 export interface IslandCallbacks {
@@ -58,7 +65,7 @@ export interface IslandCallbacks {
   onOnsenHud: (hud: OnsenHud) => void;
   onCafeHud: (hud: CafeHud) => void;
   onFarmHud: (hud: FarmHud) => void;
-  onFarmFloatingText: (x: number, y: number, text: string, isGold: boolean) => void;
+  onFloatingText: (x: number, y: number, text: string, isGold: boolean) => void;
   onFarmModal: (modal: FarmModal) => void;
   onToast: (msg: string) => void;
   onContextLost: (lost: boolean) => void;
@@ -69,6 +76,8 @@ export interface IslandSave {
   coins: number;
   cycleTime: number;
   soundEnabled: boolean;
+  pantry?: Record<PantryId, number>;
+  toursDone?: number;
   onsen: ReturnType<OnsenEngine['toSaveData']>;
   cafe: ReturnType<DreamIslandEngine['toSaveData']>;
   farm: ReturnType<PastoralEngine['toSaveData']>;
@@ -90,6 +99,10 @@ function detectSoftwareWebGL(): boolean {
 
 export class IslandEngine {
   readonly wallet = new Wallet(START_COINS);
+  readonly pantry = new Pantry();
+  private visitors!: IslandVisitors;
+  private bridges: { start: THREE.Vector3; end: THREE.Vector3 }[] = [];
+  private toursDone = 0;
   readonly onsen: OnsenEngine;
   readonly cafe: DreamIslandEngine;
   readonly farm: PastoralEngine;
@@ -202,6 +215,7 @@ export class IslandEngine {
         camera: this.camera,
         overlayEl: overlay,
         wallet: this.wallet,
+        pantry: this.pantry,
         isSoftwareGl: this.isSoftwareGl,
         isActive: () => this.focus === id,
       };
@@ -218,7 +232,7 @@ export class IslandEngine {
     });
     this.farm = new PastoralEngine(makeHost('farm'), {
       onHudChange: callbacks.onFarmHud,
-      onFloatingText: callbacks.onFarmFloatingText,
+      onFloatingText: callbacks.onFloatingText,
       onOpenModal: callbacks.onFarmModal,
     });
     this.zones = { onsen: this.onsen, cafe: this.cafe, farm: this.farm };
@@ -230,6 +244,9 @@ export class IslandEngine {
     });
 
     this.wallet.subscribe(() => this.emitHud());
+    this.pantry.subscribe(() => this.emitHud());
+
+    this.buildVisitors();
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -328,6 +345,73 @@ export class IslandEngine {
     this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, ZONE_LAYOUT.onsen.center, ZONE_LAYOUT.onsen.radius));
     this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, ZONE_LAYOUT.farm.center, ZONE_LAYOUT.farm.radius));
     this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, cafeBeachCenter, ZONE_LAYOUT.cafe.radius));
+  }
+
+  /** 橋的兩端（與 buildBridge 同樣的算法），給遊客走路用 */
+  private bridgeEnds(to: THREE.Vector3, toRadius: number): { start: THREE.Vector3; end: THREE.Vector3; dir: THREE.Vector3 } {
+    const dir = to.clone().setY(0).normalize();
+    const start = dir.clone().multiplyScalar(PLAZA_RADIUS - 1.4);
+    const end = to.clone().setY(0).addScaledVector(dir, -(toRadius - 1.4));
+    return { start, end, dir };
+  }
+
+  private buildVisitors(): void {
+    const routes = {} as Record<ZoneId, ZoneRoute>;
+    (Object.keys(ZONE_LAYOUT) as ZoneId[]).forEach((id) => {
+      const center = id === 'cafe' ? ZONE_LAYOUT.cafe.center.clone().add(new THREE.Vector3(0, 0, 0.5)) : ZONE_LAYOUT[id].center;
+      const r = ZONE_LAYOUT[id].radius;
+      const { start, end, dir } = this.bridgeEnds(center, r);
+      this.bridges.push({ start: start.clone(), end: end.clone() });
+      routes[id] = {
+        bridgeStart: start.clone().addScaledVector(dir, -0.6),
+        bridgeEnd: end.clone().addScaledVector(dir, 0.8),
+        stop: end.clone().addScaledVector(dir, 2.6),
+      };
+    });
+    this.visitors = new IslandVisitors(
+      routes,
+      {
+        onSpend: (zone, world) => {
+          const amount = this.zones[zone].visitorSpend();
+          this.wallet.coins += amount;
+          this.floatAt(world, `💰+${amount}`, true);
+        },
+        onTourDone: (world) => {
+          this.toursDone++;
+          const tip = 20 + Math.min(40, this.toursDone);
+          this.wallet.coins += tip;
+          this.floatAt(world, `🎒 逛完三區 小費 +${tip}`, true);
+          if (this.toursDone === 1 || this.toursDone % 10 === 0) {
+            this.callbacks.onToast(`🎒 已有 ${this.toursDone} 位遊客逛完溫泉、咖啡吧和田園！`);
+          }
+        },
+      },
+      (p) => this.groundHeight(p),
+    );
+    this.scene.add(this.visitors.group);
+  }
+
+  /** 遊客腳下的高度：在橋上就跟著拱橋，其他地方算地面 */
+  private groundHeight(p: THREE.Vector3): number {
+    for (const b of this.bridges) {
+      const ab = b.end.clone().sub(b.start);
+      const len = ab.length();
+      const t = ((p.x - b.start.x) * ab.x + (p.z - b.start.z) * ab.z) / (len * len);
+      if (t < 0 || t > 1) continue;
+      const cx = b.start.x + ab.x * t;
+      const cz = b.start.z + ab.z * t;
+      if (Math.hypot(p.x - cx, p.z - cz) < 1.4) return 0.1 + Math.sin(t * Math.PI) * 0.18;
+    }
+    return 0.05;
+  }
+
+  private floatAt(world: THREE.Vector3, text: string, isGold: boolean): void {
+    const v = world.clone().project(this.camera);
+    if (v.z > 1 || v.z < -1) return;
+    const canvas = this.renderer.domElement;
+    const x = (v.x * 0.5 + 0.5) * (canvas.clientWidth || window.innerWidth);
+    const y = (-v.y * 0.5 + 0.5) * (canvas.clientHeight || window.innerHeight);
+    this.callbacks.onFloatingText(x, y, text, isGold);
   }
 
   // ==================== 鏡頭 ====================
@@ -524,6 +608,7 @@ export class IslandEngine {
     this.onsen.update(dt, time);
     this.cafe.update(dt, time);
     this.farm.update(dt, time);
+    this.visitors.update(dt, time);
 
     this.renderer.render(this.scene, this.camera);
     this.onsen.postRender();
@@ -548,6 +633,9 @@ export class IslandEngine {
       cycleProgress: this.dayNight.p,
       nightFactor: this.dayNight.nightFactor,
       soundEnabled: this.soundEnabled,
+      pantry: this.pantry.snapshot(),
+      visitors: this.visitors?.count ?? 0,
+      toursDone: this.toursDone,
     });
   }
 
@@ -640,6 +728,8 @@ export class IslandEngine {
       coins: this.wallet.coins,
       cycleTime: this.cycleTime,
       soundEnabled: this.soundEnabled,
+      pantry: this.pantry.snapshot(),
+      toursDone: this.toursDone,
       onsen: this.onsen.toSaveData(),
       cafe: this.cafe.toSaveData(),
       farm: this.farm.toSaveData(),
@@ -653,6 +743,8 @@ export class IslandEngine {
     try { this.cafe.applySaveData(d.cafe); } catch { /* 同上 */ }
     try { this.farm.applySaveData(d.farm); } catch { /* 同上 */ }
     this.wallet.coins = d.coins;
+    this.pantry.load(d.pantry);
+    if (typeof d.toursDone === 'number') this.toursDone = d.toursDone;
     if (Number.isFinite(d.cycleTime)) this.cycleTime = d.cycleTime % DAY_NIGHT_DURATION;
     this.setSoundEnabled(d.soundEnabled !== false);
     this.applyDayNight(0);
@@ -671,6 +763,7 @@ export class IslandEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('resize', this.handleResize);
+    this.visitors.dispose();
     Object.values(this.zones).forEach((z) => z.dispose());
     this.controls.dispose();
     this.envRT.dispose();

@@ -1,5 +1,10 @@
 export type CropId = 'tomato' | 'strawberry' | 'wheat';
-export type RecipeId = 'pasta' | 'cake' | 'soup';
+import type { PantryId } from '../../island/host';
+
+export type RecipeId = 'pasta' | 'cake' | 'soup' | 'pumpkinsoup' | 'omelette';
+
+/** 要用到田園食材庫的料理 */
+export const FARM_RECIPES: RecipeId[] = ['pumpkinsoup', 'omelette'];
 export type UpgradeId =
   | 'sprinkler'
   | 'stove'
@@ -35,6 +40,8 @@ export interface RecipeDef {
   name: string;
   emoji: string;
   cost: Partial<Record<CropId, number>>;
+  /** 從全島食材庫（田園）拿的材料 */
+  pantry?: Partial<Record<PantryId, number>>;
   cookTime: number;
   price: number;
   stars: number;
@@ -122,6 +129,28 @@ export const RECIPES: Record<RecipeId, RecipeDef> = {
     price: 46,
     stars: 0.16,
     color: 0xf4a261,
+  },
+  pumpkinsoup: {
+    id: 'pumpkinsoup',
+    name: '田園南瓜濃湯',
+    emoji: '🎃',
+    cost: { wheat: 1 },
+    pantry: { pumpkin: 1 },
+    cookTime: 4.4,
+    price: 72,
+    stars: 0.22,
+    color: 0xf59e0b,
+  },
+  omelette: {
+    id: 'omelette',
+    name: '香菇白菜歐姆蛋',
+    emoji: '🍳',
+    cost: {},
+    pantry: { egg: 2, mushroom: 1, cabbage: 1 },
+    cookTime: 4.8,
+    price: 96,
+    stars: 0.26,
+    color: 0xfde047,
   },
 };
 

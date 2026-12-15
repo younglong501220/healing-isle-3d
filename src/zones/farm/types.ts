@@ -68,7 +68,7 @@ export interface FloatingItem {
 export const CROPS: Record<CropId, CropSpec> = {
   cabbage: {
     id: 'cabbage',
-    name: '三國大白菜',
+    name: '海風大白菜',
     cost: 10,
     growTime: 8,
     rewardCoins: 28,
@@ -84,7 +84,7 @@ export const CROPS: Record<CropId, CropSpec> = {
   },
   lingzhi: {
     id: 'lingzhi',
-    name: '靈芝草藥',
+    name: '森林香菇',
     cost: 50,
     growTime: 16,
     rewardCoins: 145,
@@ -103,12 +103,12 @@ export const MANSION_STAGES: Record<number, MansionStageInfo> = {
   2: {
     name: '青瓦紅柱四合院',
     nextCost: 900,
-    nextName: '隱世豪華大宅',
+    nextName: '海風豪華宅院',
     passiveCoins: 12,
     multiplier: 2,
   },
   3: {
-    name: '三國隱世豪華大宅',
+    name: '海風豪華宅院',
     nextCost: null,
     nextName: '已達巔峰',
     passiveCoins: 28,
@@ -119,35 +119,35 @@ export const MANSION_STAGES: Record<number, MansionStageInfo> = {
 export const GUEST_ORDER: GuestSpec[] = [
   {
     id: 'guanyu',
-    name: '美髯公 · 關羽',
-    role: '劈砍柴火 · 全島產錢 +30%',
+    name: '水豚阿杉',
+    role: '劈柴師傅 · 全園收益 +30%',
     cost: 150,
-    shortLabel: '關羽來劈柴 (150幣)',
-    quote: '「關某放下青龍刀不砍敵將，改劈山間硬柴，倒也清心快活！全園收益提升三成！」',
+    shortLabel: '水豚阿杉來劈柴 (150)',
+    quote: '「劈柴這件事，慢慢來最療癒。我幫你把柴火備好，田園的收入也會多三成喔！」',
   },
   {
     id: 'zhangfei',
-    name: '猛張飛 · 翼德',
-    role: '釀造美酒 · 作物生長 2 倍速',
+    name: '水獺小桃',
+    role: '果露釀造師 · 作物生長 2 倍速',
     cost: 350,
-    shortLabel: '張飛來釀酒 (350幣)',
-    quote: '「俺老張不喝悶酒，專在桃源釀這百花仙露！菜園作物長得飛快，定時還出美酒錢！」',
+    shortLabel: '水獺小桃來釀果露 (350)',
+    quote: '「我用島上的花和果子釀甜甜的果露！田裡的作物會長得飛快，還能定時賣果露賺錢。」',
   },
   {
     id: 'zhugeliang',
-    name: '臥龍 · 諸葛亮',
-    role: '品茶弈棋 · 每12秒送錦囊寶箱',
+    name: '雪猴雲伯',
+    role: '茶會主人 · 每 12 秒送福袋',
     cost: 650,
-    shortLabel: '諸葛來品茶 (650幣)',
-    quote: '「山間風清竹綠，正好煮茶觀雲。每隔片刻便贈主公錦囊一隻，內藏豐富資財！」',
+    shortLabel: '雪猴雲伯來品茶 (650)',
+    quote: '「海風、熱茶、慢慢下一盤棋。我每隔一會兒就送你一個福袋，裡面有不少金幣呢。」',
   },
 ];
 
 export const ZHUGE_TIPS: string[] = [
-  '「錦囊妙計第一條：曹操八十萬大軍在赤壁吃癟，咱在山裡吃剛摘的有機大白菜。」',
-  '「錦囊妙計第二條：與其天天算計糧草軍餉，不如算算今天母雞下了幾顆土雞蛋。」',
-  '「錦囊妙計第三條：山中無甲子，唯有紅冠大公雞每日準時司晨。附上禮金聊表心意！」',
-  '「錦囊妙計第四條：今日夜觀天象，紫微星偏愛世外桃源，主公宜即刻笑納這筆銅錢！」',
+  '「福袋小語：泡完溫泉再吃一碗熱湯，是島上最奢侈的享受。」',
+  '「福袋小語：母雞今天心情很好，多下了幾顆蛋，記得拿去咖啡吧和溫泉谷。」',
+  '「福袋小語：種田不用急，作物會在你喝完一杯茶的時間裡慢慢長大。」',
+  '「福袋小語：今天的海風很溫柔，適合多邀幾位客人來島上走走。」',
 ];
 
 export const WEATHER_CYCLE: WeatherMode[] = ['clear', 'rain', 'blossom'];
