@@ -236,7 +236,14 @@ export default function App() {
         </div>
         {dockOpen && (
           <div className="pointer-events-auto w-full max-w-[980px] rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm">
-            {focus === 'island' && <OverviewPanel onGo={(id: ZoneId) => go(id)} visitors={island?.visitors ?? 0} toursDone={island?.toursDone ?? 0} />}
+            {focus === 'island' && <OverviewPanel
+                onGo={(id: ZoneId) => go(id)}
+                visitors={island?.visitors ?? 0}
+                toursDone={island?.toursDone ?? 0}
+                coins={coins}
+                decor={island?.decor ?? null}
+                engine={engine}
+              />}
             {focus === 'onsen' && <OnsenPanel hud={onsenHud} coins={coins} engine={engine?.onsen ?? null} />}
             {focus === 'cafe' && <CafePanel hud={cafeHud} coins={coins} engine={engine?.cafe ?? null} pantry={pantry} />}
             {focus === 'farm' && <FarmPanel hud={farmHud} coins={coins} engine={engine?.farm ?? null} />}

@@ -21,6 +21,7 @@ import {
 } from './host';
 import { buildBridge, buildIslet, buildPlaza } from './terrain';
 import { IslandVisitors, type ZoneRoute } from './visitors';
+import { DECOR_BY_ID, DecorManager, type DecorHud, type DecorId, type DecorSave } from './decor';
 
 export const DAY_NIGHT_DURATION = 300;
 export const START_COINS = 200;
@@ -58,6 +59,7 @@ export interface IslandHud {
   pantry: Record<PantryId, number>;
   visitors: number;
   toursDone: number;
+  decor: DecorHud;
 }
 
 export interface IslandCallbacks {
@@ -78,6 +80,7 @@ export interface IslandSave {
   soundEnabled: boolean;
   pantry?: Record<PantryId, number>;
   toursDone?: number;
+  decor?: DecorSave;
   onsen: ReturnType<OnsenEngine['toSaveData']>;
   cafe: ReturnType<DreamIslandEngine['toSaveData']>;
   farm: ReturnType<PastoralEngine['toSaveData']>;
@@ -103,6 +106,7 @@ export class IslandEngine {
   private visitors!: IslandVisitors;
   private bridges: { start: THREE.Vector3; end: THREE.Vector3 }[] = [];
   private toursDone = 0;
+  readonly decor = new DecorManager();
   readonly onsen: OnsenEngine;
   readonly cafe: DreamIslandEngine;
   readonly farm: PastoralEngine;
@@ -247,6 +251,7 @@ export class IslandEngine {
     this.pantry.subscribe(() => this.emitHud());
 
     this.buildVisitors();
+    this.scene.add(this.decor.group);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -378,7 +383,7 @@ export class IslandEngine {
         },
         onTourDone: (world) => {
           this.toursDone++;
-          const tip = 20 + Math.min(40, this.toursDone);
+          const tip = 20 + Math.min(40, this.toursDone) + Math.floor(this.decor.charm / 5);
           this.wallet.coins += tip;
           this.floatAt(world, `🎒 逛完三區 小費 +${tip}`, true);
           if (this.toursDone === 1 || this.toursDone % 10 === 0) {
@@ -455,6 +460,7 @@ export class IslandEngine {
   }
 
   setFocus(id: FocusId): void {
+    if (this.decor.isMode) this.decor.setMode(false);
     this.focus = id;
     this.applyFocusLimits();
     this.flyGoal = this.getFocusView(id);
@@ -609,6 +615,7 @@ export class IslandEngine {
     this.cafe.update(dt, time);
     this.farm.update(dt, time);
     this.visitors.update(dt, time);
+    this.decor.update(dt, time, this.dayNight.nightFactor);
 
     this.renderer.render(this.scene, this.camera);
     this.onsen.postRender();
@@ -636,6 +643,7 @@ export class IslandEngine {
       pantry: this.pantry.snapshot(),
       visitors: this.visitors?.count ?? 0,
       toursDone: this.toursDone,
+      decor: this.decor.hud(),
     });
   }
 
@@ -661,6 +669,10 @@ export class IslandEngine {
     // 全島畫面：點一下某個區域就飛過去
     const dist = Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y);
     if (dist > 7) return;
+    if (this.decor.isMode) {
+      this.handleDecorTap(e.clientX, e.clientY);
+      return;
+    }
     const zone = this.pickZoneAt(e.clientX, e.clientY);
     if (zone) this.setFocus(zone);
   };
@@ -672,6 +684,95 @@ export class IslandEngine {
       this.renderer.domElement.style.cursor = this.pickZoneAt(e.clientX, e.clientY) ? 'pointer' : 'grab';
     }
   };
+
+  private groundPointAt(clientX: number, clientY: number): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const hit = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.groundPlane, hit) ? hit : null;
+  }
+
+  // ==================== 裝潢 ====================
+
+  private getDecorView(): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const aspect = this.camera.aspect || 1.6;
+    const target = new THREE.Vector3(0, 0.5, 2.6);
+    const dir = new THREE.Vector3(0, 1.0, 1).normalize();
+    const dist = 19 * Math.max(1, 1.35 / aspect);
+    return { pos: target.clone().addScaledVector(dir, dist), target };
+  }
+
+  /** 打開或關閉「裝潢模式」：鏡頭飛到中央廣場，地上出現可擺放的光圈 */
+  setDecorMode(on: boolean): void {
+    if (on === this.decor.isMode) return;
+    if (on && this.focus !== 'island') {
+      this.focus = 'island';
+    }
+    this.decor.setMode(on);
+    if (on) {
+      this.controls.minDistance = 8;
+      this.controls.maxDistance = 70;
+      this.flyGoal = this.getDecorView();
+    } else {
+      this.applyFocusLimits();
+      this.flyGoal = this.getFocusView('island');
+    }
+    this.emitHud();
+  }
+
+  buyDecor(id: DecorId): void {
+    const def = DECOR_BY_ID[id];
+    if (!def) return;
+    if (this.wallet.coins < def.price) {
+      this.callbacks.onToast(`💰 金幣不夠，還差 ${def.price - this.wallet.coins}`);
+      return;
+    }
+    this.wallet.coins -= def.price;
+    this.decor.addOwned(id);
+    this.decor.select(id);
+    this.callbacks.onToast(`${def.emoji} 買了「${def.name}」！點廣場上的黃色光圈擺上去`);
+    this.emitHud();
+  }
+
+  selectDecor(id: DecorId | null): void {
+    this.decor.select(id);
+    this.emitHud();
+  }
+
+  private applyCharm(): void {
+    const charm = this.decor.charm;
+    this.visitors.charm = charm;
+    this.visitors.maxVisitors = Math.min(10, 6 + Math.floor(charm / 15));
+  }
+
+  private handleDecorTap(clientX: number, clientY: number): void {
+    const p = this.groundPointAt(clientX, clientY);
+    if (!p) return;
+    const idx = this.decor.pickSlot(p);
+    if (idx < 0) return;
+    const current = this.decor.slotItem(idx);
+    const where = this.decor.slotPosition(idx).setY(1.2);
+    if (current) {
+      this.decor.remove(idx);
+      this.floatAt(where, `${DECOR_BY_ID[current].emoji} 收起來了`, false);
+    } else {
+      const sel = this.decor.getSelected();
+      if (!sel) {
+        this.callbacks.onToast('先在下方選一個裝潢，再點光圈擺放');
+        return;
+      }
+      if (this.decor.freeCount(sel) <= 0) {
+        this.callbacks.onToast(`「${DECOR_BY_ID[sel].name}」都擺出去了，可以再買一個`);
+        return;
+      }
+      this.decor.place(idx, sel);
+      this.floatAt(where, `✨ 魅力 +${DECOR_BY_ID[sel].charm}`, true);
+      if (this.decor.freeCount(sel) <= 0) this.decor.select(null);
+    }
+    this.applyCharm();
+    this.emitHud();
+  }
 
   private pickZoneAt(clientX: number, clientY: number): ZoneId | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -730,6 +831,7 @@ export class IslandEngine {
       soundEnabled: this.soundEnabled,
       pantry: this.pantry.snapshot(),
       toursDone: this.toursDone,
+      decor: this.decor.toSave(),
       onsen: this.onsen.toSaveData(),
       cafe: this.cafe.toSaveData(),
       farm: this.farm.toSaveData(),
@@ -745,6 +847,8 @@ export class IslandEngine {
     this.wallet.coins = d.coins;
     this.pantry.load(d.pantry);
     if (typeof d.toursDone === 'number') this.toursDone = d.toursDone;
+    try { this.decor.load(d.decor); } catch { /* 裝潢讀檔失敗就從空的廣場開始 */ }
+    this.applyCharm();
     if (Number.isFinite(d.cycleTime)) this.cycleTime = d.cycleTime % DAY_NIGHT_DURATION;
     this.setSoundEnabled(d.soundEnabled !== false);
     this.applyDayNight(0);
@@ -764,6 +868,7 @@ export class IslandEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('resize', this.handleResize);
     this.visitors.dispose();
+    this.decor.dispose();
     Object.values(this.zones).forEach((z) => z.dispose());
     this.controls.dispose();
     this.envRT.dispose();
