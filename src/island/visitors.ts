@@ -48,6 +48,8 @@ export class IslandVisitors {
   /** 魅力值越高，遊客來得越勤 */
   charm = 0;
   maxVisitors = 6;
+  /** 天氣影響：越大來得越慢 */
+  spawnMul = 1;
 
   constructor(
     private routes: Record<ZoneId, ZoneRoute>,
@@ -102,7 +104,7 @@ export class IslandVisitors {
     if (this.spawnTimer <= 0) {
       if (this.visitors.length < this.maxVisitors) this.spawn();
       const base = 16 - Math.min(9, this.charm * 0.12);
-      this.spawnTimer = base + Math.random() * 5;
+      this.spawnTimer = (base + Math.random() * 5) * this.spawnMul;
     }
 
     for (let i = this.visitors.length - 1; i >= 0; i--) {

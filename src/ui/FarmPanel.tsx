@@ -1,3 +1,4 @@
+import type { WeatherMode } from '../zones/farm/types';
 import {
   CROPS,
   GUEST_ORDER,
@@ -16,9 +17,10 @@ interface Props {
   hud: GameHudState | null;
   coins: number;
   engine: PastoralEngine | null;
+  onWeather?: (w: WeatherMode) => void;
 }
 
-export function FarmPanel({ hud, coins, engine }: Props) {
+export function FarmPanel({ hud, coins, engine, onWeather }: Props) {
   if (!hud || !engine) return null;
   const stage = MANSION_STAGES[hud.mansionStage];
   const nextGuest = GUEST_ORDER.find((g) => !hud.guests[g.id]) ?? null;
@@ -38,7 +40,7 @@ export function FarmPanel({ hud, coins, engine }: Props) {
               key={w}
               type="button"
               title={WEATHER_SPECS[w].effect}
-              onClick={() => engine.setWeather(w)}
+              onClick={() => (onWeather ? onWeather(w) : engine.setWeather(w))}
               className={`min-h-[26px] rounded-full px-2 text-[11px] font-bold whitespace-nowrap ${
                 hud.weather === w ? 'bg-[#5a3e2b] text-[#fffdf5]' : 'text-[#5a3e2b]'
               }`}

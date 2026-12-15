@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleHelp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { IslandEngine, type IslandHud, type IslandSave } from './island/IslandEngine';
 import { PANTRY_META, type FocusId, type PantryId, type ZoneId } from './island/host';
 import type { HudSnapshot as OnsenHud } from './zones/onsen/types';
@@ -10,10 +10,16 @@ import { OnsenPanel } from './ui/OnsenPanel';
 import { CafePanel } from './ui/CafePanel';
 import { FarmPanel } from './ui/FarmPanel';
 import { OverviewPanel } from './ui/OverviewPanel';
+import { MusicControl } from './ui/MusicControl';
+import { GuideModal } from './ui/GuideModal';
+import { musicPlayer } from './audio/musicPlayer';
+import { ISLAND_WEATHER } from './island/weather';
 
 // 全島統一存檔：共用金幣、時間、三個區域的進度
 const SAVE_KEY = 'healing-isle-3d-save-v1:progress';
 let savingDisabled = false;
+
+const GUIDE_SEEN_KEY = 'healing-isle-3d-save-v1:guideSeen';
 
 const TABS: { id: FocusId; emoji: string; label: string }[] = [
   { id: 'island', emoji: '🏝️', label: '全島' },
@@ -64,6 +70,21 @@ export default function App() {
   const [dockOpen, setDockOpen] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const closeGuide = useCallback(() => {
+    setGuideOpen(false);
+    try {
+      localStorage.setItem(GUIDE_SEEN_KEY, '1');
+    } catch {
+      /* 存不了就下次再顯示 */
+    }
+  }, []);
 
   const pushToast = useCallback((text: string) => {
     const id = ++idRef.current;
@@ -133,6 +154,9 @@ export default function App() {
 
   const engine = engineRef.current;
   const focus = island?.focus ?? 'island';
+  const weatherSpec = ISLAND_WEATHER[island?.weather ?? 'clear'];
+  useEffect(() => musicPlayer.setArea(focus), [focus]);
+  useEffect(() => musicPlayer.installUnlock(), []);
   const coins = island?.coins ?? 0;
   const pantry = island?.pantry ?? { cabbage: 0, pumpkin: 0, mushroom: 0, egg: 0 };
   const phase = island ? PHASE_META[island.phase] : PHASE_META.day;
@@ -175,11 +199,32 @@ export default function App() {
           >
             {phase.icon} {phase.label}
           </button>
+          <button
+            type="button"
+            data-testid="weather-button"
+            onClick={() => engineRef.current?.cycleWeather()}
+            title={`天氣：${weatherSpec.label}（點一下換天氣）`}
+            className="min-h-[32px] rounded-xl border border-[#c9a673] px-2 text-[12.5px] font-bold whitespace-nowrap"
+          >
+            {weatherSpec.emoji} {weatherSpec.label}
+          </button>
         </div>
         <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             type="button"
+            data-testid="guide-button"
+            aria-label="玩法說明"
+            title="玩法說明"
+            onClick={() => setGuideOpen(true)}
+            className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
+          >
+            <CircleHelp className="h-5 w-5" />
+          </button>
+          <MusicControl />
+          <button
+            type="button"
             aria-label={island?.soundEnabled === false ? '開啟音效' : '關閉音效'}
+            title="音效"
             onClick={() => engineRef.current?.toggleSound()}
             className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
           >
@@ -196,6 +241,8 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {guideOpen && <GuideModal onClose={closeGuide} />}
 
       {/* 提示訊息 */}
       <div className="pointer-events-none absolute top-16 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-1.5">
@@ -246,7 +293,7 @@ export default function App() {
               />}
             {focus === 'onsen' && <OnsenPanel hud={onsenHud} coins={coins} engine={engine?.onsen ?? null} />}
             {focus === 'cafe' && <CafePanel hud={cafeHud} coins={coins} engine={engine?.cafe ?? null} pantry={pantry} />}
-            {focus === 'farm' && <FarmPanel hud={farmHud} coins={coins} engine={engine?.farm ?? null} />}
+            {focus === 'farm' && <FarmPanel hud={farmHud} coins={coins} engine={engine?.farm ?? null} onWeather={(w) => engine?.setWeather(w)} />}
           </div>
         )}
       </div>

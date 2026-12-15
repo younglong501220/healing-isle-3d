@@ -732,8 +732,11 @@ export class OnsenEngine implements IslandZone {
         : this.waterCleanliness >= 75 && this.tidiness >= 75
           ? 1.15
           : 1.0;
-    return yuzuBonus * stackBonus * feverBonus * hygieneFactor;
+    return yuzuBonus * stackBonus * feverBonus * hygieneFactor * this.rainBonus;
   }
+
+  /** 下雨時泡湯特別舒服，收入 ×1.2（由島嶼天氣設定） */
+  rainBonus = 1;
 
   private getUpkeepCost(): number {
     const facilitySum = this.yuzuLevel + this.teaLevel + this.chairLevel;

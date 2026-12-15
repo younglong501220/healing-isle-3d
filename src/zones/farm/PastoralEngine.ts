@@ -788,10 +788,14 @@ export class PastoralEngine implements IslandZone {
     this.emitHudState();
   }
 
-  public setWeather(mode: WeatherMode): void {
-    this.sound.unlock();
+  public setWeather(mode: WeatherMode, quiet = false): void {
     this.weather = mode;
     this.sound.setRainAmbience(mode === 'rain');
+    if (quiet) {
+      this.emitHudState();
+      return;
+    }
+    this.sound.unlock();
     this.sound.playGuzhengNote();
 
     const spec = WEATHER_SPECS[mode];

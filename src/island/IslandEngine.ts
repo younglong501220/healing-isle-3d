@@ -21,6 +21,7 @@ import {
 } from './host';
 import { buildBridge, buildIslet, buildPlaza } from './terrain';
 import { IslandVisitors, type ZoneRoute } from './visitors';
+import { ISLAND_WEATHER, WeatherSystem, type IslandWeather } from './weather';
 import { DECOR_BY_ID, DecorManager, type DecorHud, type DecorId, type DecorSave } from './decor';
 
 export const DAY_NIGHT_DURATION = 300;
@@ -60,6 +61,7 @@ export interface IslandHud {
   visitors: number;
   toursDone: number;
   decor: DecorHud;
+  weather: IslandWeather;
 }
 
 export interface IslandCallbacks {
@@ -81,6 +83,7 @@ export interface IslandSave {
   pantry?: Record<PantryId, number>;
   toursDone?: number;
   decor?: DecorSave;
+  weather?: IslandWeather;
   onsen: ReturnType<OnsenEngine['toSaveData']>;
   cafe: ReturnType<DreamIslandEngine['toSaveData']>;
   farm: ReturnType<PastoralEngine['toSaveData']>;
@@ -107,6 +110,8 @@ export class IslandEngine {
   private bridges: { start: THREE.Vector3; end: THREE.Vector3 }[] = [];
   private toursDone = 0;
   readonly decor = new DecorManager();
+  private weather!: WeatherSystem;
+  private skyTint = new THREE.Color(0x9aa7b4);
   readonly onsen: OnsenEngine;
   readonly cafe: DreamIslandEngine;
   readonly farm: PastoralEngine;
@@ -252,6 +257,8 @@ export class IslandEngine {
 
     this.buildVisitors();
     this.scene.add(this.decor.group);
+    this.weather = new WeatherSystem((w, auto) => this.onWeatherChanged(w, auto));
+    this.scene.add(this.weather.group);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -377,13 +384,13 @@ export class IslandEngine {
       routes,
       {
         onSpend: (zone, world) => {
-          const amount = this.zones[zone].visitorSpend();
+          const amount = Math.round(this.zones[zone].visitorSpend() * (this.weather?.tipMul ?? 1));
           this.wallet.coins += amount;
           this.floatAt(world, `💰+${amount}`, true);
         },
         onTourDone: (world) => {
           this.toursDone++;
-          const tip = 20 + Math.min(40, this.toursDone) + Math.floor(this.decor.charm / 5);
+          const tip = Math.round((20 + Math.min(40, this.toursDone) + Math.floor(this.decor.charm / 5)) * (this.weather?.tipMul ?? 1));
           this.wallet.coins += tip;
           this.floatAt(world, `🎒 逛完三區 小費 +${tip}`, true);
           if (this.toursDone === 1 || this.toursDone % 10 === 0) {
@@ -498,7 +505,12 @@ export class IslandEngine {
     else if (p < 0.79) this.skyColor.lerpColors(SKY_DUSK, SKY_NIGHT, (p - 0.73) / 0.06);
     else if (p < 0.93) this.skyColor.copy(SKY_NIGHT);
     else this.skyColor.lerpColors(SKY_NIGHT, SKY_DAWN, (p - 0.93) / 0.07);
+    const rain = this.weather?.rainAmount ?? 0;
+    const blossom = this.weather?.blossomAmount ?? 0;
+    if (rain > 0.001) this.skyColor.lerp(this.skyTint, rain * 0.45 * (1 - nightFactor * 0.6));
+    if (blossom > 0.001) this.skyColor.lerp(SKY_DAWN, blossom * 0.18 * (1 - nightFactor));
     this.fog.color.copy(this.skyColor);
+    this.fog.density = 0.0058 + rain * 0.004;
 
     // 太陽繞著目前看的地方轉
     const sunAngle = (p - 0.08) * Math.PI * 2;
@@ -527,7 +539,7 @@ export class IslandEngine {
       this.hemiLight.color.lerpColors(HEMI_SKY_DAY, HEMI_SKY_NIGHT, nightFactor);
     }
     this.hemiLight.groundColor.lerpColors(HEMI_GND_DAY, HEMI_GND_NIGHT, nightFactor);
-    this.sunLight.intensity = THREE.MathUtils.lerp(1.1, 0.34, nightFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.1, 0.34, nightFactor) * (1 - rain * 0.35);
     this.rimLight.intensity = THREE.MathUtils.lerp(0.35, 0.18, nightFactor);
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.05, 0.86, nightFactor);
 
@@ -610,6 +622,7 @@ export class IslandEngine {
       if (c.position.x > 90) c.position.x = -90;
     });
 
+    this.weather.update(dt, time, this.controls.target, this.focus === 'island' && !this.decor.isMode, this.dayNight.nightFactor);
     this.applyDayNight(dt);
     this.onsen.update(dt, time);
     this.cafe.update(dt, time);
@@ -644,6 +657,7 @@ export class IslandEngine {
       visitors: this.visitors?.count ?? 0,
       toursDone: this.toursDone,
       decor: this.decor.hud(),
+      weather: this.weather?.weather ?? 'clear',
     });
   }
 
@@ -718,6 +732,30 @@ export class IslandEngine {
       this.applyFocusLimits();
       this.flyGoal = this.getFocusView('island');
     }
+    this.emitHud();
+  }
+
+  // ==================== 天氣 ====================
+
+  setWeather(w: IslandWeather): void {
+    this.weather.setWeather(w);
+  }
+
+  cycleWeather(): void {
+    this.weather.cycle();
+  }
+
+  private syncWeatherToZones(): void {
+    const w = this.weather.weather;
+    this.farm.setWeather(w, true);
+    this.onsen.rainBonus = w === 'rain' ? 1.2 : 1;
+    this.visitors.spawnMul = this.weather.visitorSpawnMul;
+  }
+
+  private onWeatherChanged(w: IslandWeather, auto: boolean): void {
+    this.syncWeatherToZones();
+    const spec = ISLAND_WEATHER[w];
+    this.callbacks.onToast(`${spec.emoji} ${auto ? '天氣變了：' : ''}${spec.label}，${spec.effect}`);
     this.emitHud();
   }
 
@@ -832,6 +870,7 @@ export class IslandEngine {
       pantry: this.pantry.snapshot(),
       toursDone: this.toursDone,
       decor: this.decor.toSave(),
+      weather: this.weather.weather,
       onsen: this.onsen.toSaveData(),
       cafe: this.cafe.toSaveData(),
       farm: this.farm.toSaveData(),
@@ -849,6 +888,8 @@ export class IslandEngine {
     if (typeof d.toursDone === 'number') this.toursDone = d.toursDone;
     try { this.decor.load(d.decor); } catch { /* 裝潢讀檔失敗就從空的廣場開始 */ }
     this.applyCharm();
+    if (d.weather && d.weather in ISLAND_WEATHER) this.weather.setWeather(d.weather);
+    this.syncWeatherToZones();
     if (Number.isFinite(d.cycleTime)) this.cycleTime = d.cycleTime % DAY_NIGHT_DURATION;
     this.setSoundEnabled(d.soundEnabled !== false);
     this.applyDayNight(0);
