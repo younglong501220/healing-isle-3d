@@ -538,7 +538,9 @@ export class IslandEngine {
     if (rain > 0.001) this.skyColor.lerp(this.skyTint, rain * 0.45 * (1 - nightFactor * 0.6));
     if (blossom > 0.001) this.skyColor.lerp(SKY_DAWN, blossom * 0.18 * (1 - nightFactor));
     this.fog.color.copy(this.skyColor);
-    this.fog.density = 0.0045 + rain * 0.004;
+    // 鏡頭拉遠（手機直放時全島畫面特別遠）霧要跟著變淡，不然整座島會變灰
+    const camDist = this.camera.position.distanceTo(this.controls.target);
+    this.fog.density = (0.0045 + rain * 0.004) * Math.min(1, 75 / Math.max(1, camDist));
 
     // 太陽繞著目前看的地方轉
     const sunAngle = (p - 0.08) * Math.PI * 2;
