@@ -23,9 +23,9 @@ export interface QualitySpec {
 }
 
 export const QUALITY_SPECS: Record<Quality, QualitySpec> = {
-  high: { maxPixelRatio: 2, shadows: true, shadowSize: 2048, particles: 1, oceanEvery: 1, detailCull: 0.004 },
-  medium: { maxPixelRatio: 1.5, shadows: true, shadowSize: 1024, particles: 0.65, oceanEvery: 2, detailCull: 0.007 },
-  low: { maxPixelRatio: 1, shadows: false, shadowSize: 512, particles: 0.35, oceanEvery: 4, detailCull: 0.011 },
+  high: { maxPixelRatio: 2, shadows: true, shadowSize: 2048, particles: 1, oceanEvery: 1, detailCull: 0.0025 },
+  medium: { maxPixelRatio: 1.5, shadows: true, shadowSize: 1024, particles: 0.65, oceanEvery: 2, detailCull: 0.004 },
+  low: { maxPixelRatio: 0.85, shadows: false, shadowSize: 512, particles: 0.35, oceanEvery: 4, detailCull: 0.0065 },
 };
 
 const KEY = 'healing-isle-3d:quality';
