@@ -32,12 +32,26 @@ function audioUrl(file: string): string {
   return `${import.meta.env.BASE_URL}audio/${file}`;
 }
 
+/** iPhone / iPad 的 Safari 不能用程式改音量（volume 永遠是 1），只能直接切換 */
+function volumeIsControllable(): boolean {
+  try {
+    const probe = new Audio();
+    probe.volume = 0.5;
+    return Math.abs(probe.volume - 0.5) < 0.01;
+  } catch {
+    return false;
+  }
+}
+
 class MusicPlayer {
   private mode: MusicMode = 'auto';
   private area: TrackId = 'island';
-  private current: { id: TrackId; el: HTMLAudioElement } | null = null;
+  /** 每首曲子固定一個播放器，重複使用，不會多開 */
+  private els = new Map<TrackId, HTMLAudioElement>();
+  private current: TrackId | null = null;
   private fading = new Set<HTMLAudioElement>();
   private unlocked = false;
+  private canFade = true;
   private listeners = new Set<(mode: MusicMode) => void>();
   private rafId = 0;
   private lastTime = 0;
@@ -51,26 +65,56 @@ class MusicPlayer {
     }
   }
 
+  private getEl(id: TrackId): HTMLAudioElement {
+    let el = this.els.get(id);
+    if (!el) {
+      el = new Audio(audioUrl(TRACKS[id].file));
+      el.loop = true;
+      el.preload = 'metadata';
+      this.els.set(id, el);
+    }
+    return el;
+  }
+
   /** 綁定「第一次點畫面就解鎖聲音」（手機瀏覽器的限制） */
   installUnlock(): () => void {
     const unlock = () => {
       if (this.unlocked) return;
       this.unlocked = true;
+      this.canFade = volumeIsControllable();
       try {
         const nav = navigator as Navigator & { audioSession?: { type: string } };
         if (nav.audioSession) nav.audioSession.type = 'playback';
       } catch {
         /* 不支援就算了 */
       }
+      // 手機只允許「在點擊當下」開始播放。所以趁這一下把四首都靜音試播一次，
+      // 之後換區域（不在點擊當下）才播得出來。
+      const want = this.getWantedTrack();
+      (Object.keys(TRACKS) as TrackId[]).forEach((id) => {
+        if (id === want) return;
+        const el = this.getEl(id);
+        el.muted = true;
+        el.play()
+          .then(() => {
+            if (this.current !== id) el.pause();
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            el.muted = false;
+          });
+      });
       this.sync();
     };
     const events = ['pointerup', 'touchend', 'click', 'keydown'] as const;
     events.forEach((e) => window.addEventListener(e, unlock, { passive: true }));
     // 切到背景時暫停，回來再播
     const onVisible = () => {
-      if (!this.current) return;
-      if (document.hidden) this.current.el.pause();
-      else if (this.unlocked) void this.current.el.play().catch(() => undefined);
+      if (document.hidden) {
+        this.els.forEach((el) => el.pause());
+      } else if (this.unlocked && this.current) {
+        void this.getEl(this.current).play().catch(() => undefined);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -115,23 +159,27 @@ class MusicPlayer {
   private sync(): void {
     if (!this.unlocked) return;
     const want = this.getWantedTrack();
-    if (this.current?.id === want) {
-      if (this.current.el.paused && !document.hidden) void this.current.el.play().catch(() => undefined);
+    if (this.current === want) {
+      if (want) {
+        const el = this.getEl(want);
+        if (el.paused && !document.hidden) void el.play().catch(() => undefined);
+      }
       return;
     }
-    if (this.current) {
-      this.fading.add(this.current.el);
-      this.current = null;
+    const old = this.current ? this.getEl(this.current) : null;
+    this.current = want;
+    if (old) {
+      if (this.canFade) this.fading.add(old);
+      else old.pause();
     }
     if (want) {
-      const el = new Audio(audioUrl(TRACKS[want].file));
-      el.loop = true;
-      el.preload = 'auto';
-      el.volume = 0;
-      void el.play().catch(() => undefined);
-      this.current = { id: want, el };
+      const el = this.getEl(want);
+      this.fading.delete(el);
+      el.muted = false;
+      if (this.canFade && el.paused) el.volume = 0;
+      if (!document.hidden) void el.play().catch(() => undefined);
     }
-    this.startFadeLoop();
+    if (this.canFade) this.startFadeLoop();
   }
 
   private startFadeLoop(): void {
@@ -147,14 +195,15 @@ class MusicPlayer {
         el.volume = Math.min(1, Math.max(0, el.volume - delta));
         if (el.volume <= 0.001) {
           el.pause();
-          el.removeAttribute('src');
-          el.load();
           this.fading.delete(el);
         } else busy = true;
       });
-      if (this.current && this.current.el.volume < VOLUME) {
-        this.current.el.volume = Math.min(VOLUME, Math.max(0, this.current.el.volume + delta));
+      const cur = this.current ? this.getEl(this.current) : null;
+      if (cur && cur.volume < VOLUME) {
+        cur.volume = Math.min(VOLUME, Math.max(0, cur.volume + delta));
         busy = true;
+      } else if (cur && cur.volume > VOLUME + 0.001) {
+        cur.volume = VOLUME;
       }
       this.rafId = busy ? requestAnimationFrame(step) : 0;
     };
