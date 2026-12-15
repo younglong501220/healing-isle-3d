@@ -78,3 +78,20 @@ canvas {
 .customer-bubble-tail.ready-match::after {
   border-color: var(--grass) transparent transparent transparent;
 }
+
+/* 手機橫放（矮螢幕）：操作區移到右側，3D 畫面留在左邊 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .isle-dock {
+    left: auto !important;
+    top: 3.6rem;
+    width: min(360px, 44vw);
+    justify-content: flex-start;
+    align-items: stretch !important;
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+  .isle-dock-panel {
+    max-height: none !important;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+}

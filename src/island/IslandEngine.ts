@@ -167,6 +167,9 @@ export class IslandEngine {
   private detailTimer = 0;
   /** 測試用：關掉遠處細節省略 */
   detailCullEnabled = true;
+  /** 被操作區蓋住的右側／下方像素 */
+  private insetRight = 0;
+  private insetBottom = 0;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -973,6 +976,26 @@ export class IslandEngine {
     }
   }
 
+  /** 操作區蓋住畫面的大小：鏡頭畫面中心往沒被蓋住的地方移 */
+  setViewInsets(right: number, bottom: number): void {
+    const r = Math.round(right);
+    const b = Math.round(bottom);
+    if (r === this.insetRight && b === this.insetBottom) return;
+    this.insetRight = r;
+    this.insetBottom = b;
+    this.applyViewOffset();
+  }
+
+  private applyViewOffset(): void {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    const sx = Math.min(this.insetRight / 2, width * 0.3);
+    const sy = Math.min(this.insetBottom * 0.4, height * 0.22);
+    if (sx < 1 && sy < 1) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, sx, sy, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
   private handleResize = (): void => {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
@@ -980,6 +1003,7 @@ export class IslandEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.applyViewOffset();
     this.applyFocusLimits();
   };
 

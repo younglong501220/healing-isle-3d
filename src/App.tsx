@@ -56,6 +56,7 @@ declare global {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<IslandEngine | null>(null);
   const idRef = useRef(0);
 
@@ -157,6 +158,32 @@ export default function App() {
   const weatherSpec = ISLAND_WEATHER[island?.weather ?? 'clear'];
   useEffect(() => musicPlayer.setArea(focus), [focus]);
   useEffect(() => musicPlayer.installUnlock(), []);
+
+  // 3D 畫面避開下方（或橫放時右側）的操作區：把畫面中心移到沒被蓋住的地方
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const update = () => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const rect = el.getBoundingClientRect();
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const side = rect.left > w * 0.4;
+      eng.setViewInsets(side ? Math.max(0, w - rect.left) : 0, side ? 0 : Math.max(0, h - rect.top));
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    Array.from(el.children).forEach((c) => ro.observe(c));
+    window.addEventListener('resize', update);
+    const t = window.setInterval(update, 1500);
+    update();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+      window.clearInterval(t);
+    };
+  }, [dockOpen, focus]);
   const coins = island?.coins ?? 0;
   const pantry = island?.pantry ?? { cabbage: 0, pumpkin: 0, mushroom: 0, egg: 0 };
   const phase = island ? PHASE_META[island.phase] : PHASE_META.day;
@@ -243,7 +270,7 @@ export default function App() {
       </div>
 
       {/* 底部操作區 */}
-      <div className="pointer-events-none absolute right-0 bottom-0 left-0 z-20 flex flex-col items-center gap-1.5 px-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+      <div ref={dockRef} className="isle-dock pointer-events-none absolute right-0 bottom-0 left-0 z-20 flex flex-col items-center gap-1.5 px-2 pb-[max(8px,env(safe-area-inset-bottom))]">
         <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 p-1 shadow-md">
           {TABS.map((t) => (
             <button
@@ -268,7 +295,7 @@ export default function App() {
           </button>
         </div>
         {dockOpen && (
-          <div data-testid="dock-panel" className="pointer-events-auto max-h-[46dvh] w-full max-w-[980px] overflow-y-auto overscroll-contain rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm [@media(max-height:500px)]:max-h-[40dvh] [@media(max-height:500px)]:py-1.5">
+          <div data-testid="dock-panel" className="isle-dock-panel pointer-events-auto max-h-[46dvh] w-full max-w-[980px] overflow-y-auto overscroll-contain rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm [@media(max-height:500px)]:max-h-[40dvh] [@media(max-height:500px)]:py-1.5">
             {focus === 'island' && <OverviewPanel
                 onGo={(id: ZoneId) => go(id)}
                 visitors={island?.visitors ?? 0}
