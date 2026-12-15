@@ -155,6 +155,9 @@ export class IslandEngine {
   private fpsTime = 0;
   private fpsWarmup = 6;
   private unsubQuality: (() => void) | null = null;
+  /** 各區的點光源（燈籠、爐火、路燈）：白天全部關掉，省下每個像素的計算 */
+  private pointLights: THREE.PointLight[] = [];
+  private pointLightsOn: boolean | null = null;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -190,7 +193,7 @@ export class IslandEngine {
     pmrem.dispose();
 
     this.scene.background = this.skyColor;
-    this.fog = new THREE.FogExp2(this.skyColor.getHex(), 0.0058);
+    this.fog = new THREE.FogExp2(this.skyColor.getHex(), 0.0045);
     this.scene.fog = this.fog;
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -275,6 +278,9 @@ export class IslandEngine {
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('resize', this.handleResize);
 
+    this.scene.traverse((o) => {
+      if ((o as THREE.PointLight).isPointLight) this.pointLights.push(o as THREE.PointLight);
+    });
     this.applyQuality(qualityStore.get());
     this.unsubQuality = qualityStore.subscribe((q) => this.applyQuality(q));
 
@@ -520,7 +526,7 @@ export class IslandEngine {
     if (rain > 0.001) this.skyColor.lerp(this.skyTint, rain * 0.45 * (1 - nightFactor * 0.6));
     if (blossom > 0.001) this.skyColor.lerp(SKY_DAWN, blossom * 0.18 * (1 - nightFactor));
     this.fog.color.copy(this.skyColor);
-    this.fog.density = 0.0058 + rain * 0.004;
+    this.fog.density = 0.0045 + rain * 0.004;
 
     // 太陽繞著目前看的地方轉
     const sunAngle = (p - 0.08) * Math.PI * 2;
@@ -645,6 +651,7 @@ export class IslandEngine {
     this.visitors.update(dt, time);
     this.decor.update(dt, time, this.dayNight.nightFactor);
 
+    this.syncPointLights();
     this.renderer.render(this.scene, this.camera);
     this.onsen.postRender();
     this.cafe.postRender();
@@ -877,6 +884,19 @@ export class IslandEngine {
     });
     this.weather?.setDensity(spec.particles);
     this.oceanFrame = 0;
+  }
+
+  /**
+   * 點光源就算亮度是 0，每個像素還是要算一次，筆電內建顯示卡會很吃力。
+   * 白天整批關掉、晚上整批打開（只切兩種狀態，著色器只需編譯兩次）；省電畫質一律關掉。
+   */
+  private syncPointLights(): void {
+    const on = this.quality !== 'low' && this.dayNight.nightFactor > 0.04;
+    if (on === this.pointLightsOn) return;
+    this.pointLightsOn = on;
+    this.pointLights.forEach((l) => {
+      l.visible = on;
+    });
   }
 
   /** 太卡時（使用者沒自己選畫質）自動降一級 */

@@ -138,12 +138,13 @@ class MusicPlayer {
     if (this.rafId) return;
     this.lastTime = performance.now();
     const step = (now: number) => {
-      const dt = Math.min(0.1, (now - this.lastTime) / 1000);
+      // rAF 的時間戳可能比 performance.now() 早一點，負數會讓音量變成負的
+      const dt = Math.min(0.1, Math.max(0, (now - this.lastTime) / 1000));
       this.lastTime = now;
       const delta = (dt / FADE_SECONDS) * VOLUME;
       let busy = false;
       this.fading.forEach((el) => {
-        el.volume = Math.max(0, el.volume - delta);
+        el.volume = Math.min(1, Math.max(0, el.volume - delta));
         if (el.volume <= 0.001) {
           el.pause();
           el.removeAttribute('src');
@@ -152,7 +153,7 @@ class MusicPlayer {
         } else busy = true;
       });
       if (this.current && this.current.el.volume < VOLUME) {
-        this.current.el.volume = Math.min(VOLUME, this.current.el.volume + delta);
+        this.current.el.volume = Math.min(VOLUME, Math.max(0, this.current.el.volume + delta));
         busy = true;
       }
       this.rafId = busy ? requestAnimationFrame(step) : 0;

@@ -125,7 +125,7 @@ export default function App() {
       };
     }
     engineRef.current = engine;
-    if (import.meta.env.VITE_TEST === '1') window.__island = engine;
+    if (import.meta.env.VITE_TEST === '1' || new URLSearchParams(window.location.search).has('debug')) window.__island = engine;
 
     if (engine.applySaveData(readSave<IslandSave>(SAVE_KEY))) pushToast('📂 已讀取上次的小島進度');
     const stop = startAutoSave(() => {
