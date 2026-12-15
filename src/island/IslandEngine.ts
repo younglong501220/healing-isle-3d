@@ -1,0 +1,680 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { OnsenEngine } from '../zones/onsen/OnsenEngine';
+import type { HudSnapshot as OnsenHud } from '../zones/onsen/types';
+import { DreamIslandEngine } from '../zones/cafe/DreamIslandEngine';
+import type { GameSnapshot as CafeHud } from '../zones/cafe/constants';
+import { PastoralEngine } from '../zones/farm/PastoralEngine';
+import type { GameHudState as FarmHud, ModalInfo as FarmModal } from '../zones/farm/types';
+import {
+  DayNightInfo,
+  FocusId,
+  IslandZone,
+  TimeOfDayPhase,
+  Wallet,
+  ZoneHost,
+  ZoneId,
+} from './host';
+import { buildBridge, buildIslet, buildPlaza } from './terrain';
+
+export const DAY_NIGHT_DURATION = 300;
+export const START_COINS = 200;
+
+/** 三個區域在島上的位置（世界座標） */
+export const ZONE_LAYOUT: Record<ZoneId, { center: THREE.Vector3; radius: number }> = {
+  onsen: { center: new THREE.Vector3(-25, 0, -14), radius: 13.6 },
+  farm: { center: new THREE.Vector3(25, 0, -14), radius: 16.4 },
+  cafe: { center: new THREE.Vector3(0, 0, 24), radius: 13.4 },
+};
+const PLAZA_RADIUS = 7.4;
+
+const SKY_DAWN = new THREE.Color(0xfbcfe8);
+const SKY_DAY = new THREE.Color(0xa6e5ff);
+const SKY_SUNSET = new THREE.Color(0xfb923c);
+const SKY_DUSK = new THREE.Color(0x4c3575);
+const SKY_NIGHT = new THREE.Color(0x0f172a);
+const SUN_DAWN = new THREE.Color(0xffcdb2);
+const SUN_DAY = new THREE.Color(0xfff5db);
+const SUN_SUNSET = new THREE.Color(0xff8c42);
+const SUN_NIGHT = new THREE.Color(0x93c5fd);
+const HEMI_SKY_DAY = new THREE.Color(0xfff9e8);
+const HEMI_SKY_SUNSET = new THREE.Color(0xffb4a2);
+const HEMI_SKY_NIGHT = new THREE.Color(0x3b4d7a);
+const HEMI_GND_DAY = new THREE.Color(0x76b865);
+const HEMI_GND_NIGHT = new THREE.Color(0x1e293b);
+
+export interface IslandHud {
+  coins: number;
+  focus: FocusId;
+  phase: TimeOfDayPhase;
+  cycleProgress: number;
+  nightFactor: number;
+  soundEnabled: boolean;
+}
+
+export interface IslandCallbacks {
+  onIslandHud: (hud: IslandHud) => void;
+  onOnsenHud: (hud: OnsenHud) => void;
+  onCafeHud: (hud: CafeHud) => void;
+  onFarmHud: (hud: FarmHud) => void;
+  onFarmFloatingText: (x: number, y: number, text: string, isGold: boolean) => void;
+  onFarmModal: (modal: FarmModal) => void;
+  onToast: (msg: string) => void;
+  onContextLost: (lost: boolean) => void;
+}
+
+export interface IslandSave {
+  v: 1;
+  coins: number;
+  cycleTime: number;
+  soundEnabled: boolean;
+  onsen: ReturnType<OnsenEngine['toSaveData']>;
+  cafe: ReturnType<DreamIslandEngine['toSaveData']>;
+  farm: ReturnType<PastoralEngine['toSaveData']>;
+}
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+export class IslandEngine {
+  readonly wallet = new Wallet(START_COINS);
+  readonly onsen: OnsenEngine;
+  readonly cafe: DreamIslandEngine;
+  readonly farm: PastoralEngine;
+
+  private container: HTMLElement;
+  private callbacks: IslandCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private scene = new THREE.Scene();
+  private envRT: THREE.WebGLRenderTarget;
+  private zones: Record<ZoneId, IslandZone>;
+
+  private hemiLight: THREE.HemisphereLight;
+  private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private skyColor = SKY_DAY.clone();
+  private fog: THREE.FogExp2;
+  private oceanGeo: THREE.PlaneGeometry;
+  private clouds: THREE.Group[] = [];
+  private starMat!: THREE.PointsMaterial;
+  private moonMat!: THREE.MeshBasicMaterial;
+
+  private focus: FocusId = 'island';
+  private flyGoal: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private cycleTime = DAY_NIGHT_DURATION * 0.25;
+  private dayNight: DayNightInfo = { p: 0.25, phase: 'day', nightFactor: 0, cycleTime: 0 };
+  private soundEnabled = true;
+  private audioUnlocked = false;
+  private pointerDown = { x: 0, y: 0 };
+
+  private clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+  private hudTimer = 0;
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  constructor(container: HTMLElement, overlayRoot: HTMLElement, callbacks: IslandCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.touchAction = 'none';
+    container.appendChild(this.renderer.domElement);
+
+    this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 420);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+    pmrem.dispose();
+
+    this.scene.background = this.skyColor;
+    this.fog = new THREE.FogExp2(this.skyColor.getHex(), 0.0058);
+    this.scene.fog = this.fog;
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.07;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.08;
+    this.controls.minPolarAngle = 0.2;
+    this.controls.addEventListener('start', () => {
+      this.flyGoal = null;
+    });
+
+    // 全島共用的光源
+    this.hemiLight = new THREE.HemisphereLight(0xfff9e8, 0x76b865, 0.86);
+    this.scene.add(this.hemiLight);
+    this.sunLight = new THREE.DirectionalLight(0xfff5db, 1.1);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+    this.rimLight = new THREE.DirectionalLight(0xcceeff, 0.35);
+    this.rimLight.position.set(-30, 24, -32);
+    this.scene.add(this.rimLight);
+
+    this.oceanGeo = this.buildOcean();
+    this.buildSkyDecor();
+    this.buildIslandTerrain();
+
+    // 三個區域：每個區域一個子場景，放到島上的位置
+    const makeHost = (id: ZoneId): ZoneHost => {
+      const overlay = document.createElement('div');
+      overlay.className = 'pointer-events-none absolute inset-0 overflow-hidden';
+      overlay.dataset.zone = id;
+      overlayRoot.appendChild(overlay);
+      return {
+        renderer: this.renderer,
+        camera: this.camera,
+        overlayEl: overlay,
+        wallet: this.wallet,
+        isSoftwareGl: this.isSoftwareGl,
+        isActive: () => this.focus === id,
+      };
+    };
+
+    this.onsen = new OnsenEngine(makeHost('onsen'), {
+      onHudUpdate: callbacks.onOnsenHud,
+      onToast: callbacks.onToast,
+    });
+    this.cafe = new DreamIslandEngine(makeHost('cafe'), {
+      onSnapshot: callbacks.onCafeHud,
+      onToast: callbacks.onToast,
+      onSoundStateChange: () => {},
+    });
+    this.farm = new PastoralEngine(makeHost('farm'), {
+      onHudChange: callbacks.onFarmHud,
+      onFloatingText: callbacks.onFarmFloatingText,
+      onOpenModal: callbacks.onFarmModal,
+    });
+    this.zones = { onsen: this.onsen, cafe: this.cafe, farm: this.farm };
+    (Object.keys(this.zones) as ZoneId[]).forEach((id) => {
+      const z = this.zones[id];
+      z.scene.position.copy(ZONE_LAYOUT[id].center);
+      z.scene.updateMatrixWorld(true);
+      this.scene.add(z.scene);
+    });
+
+    this.wallet.subscribe(() => this.emitHud());
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointermove', this.handlePointerMove);
+    dom.addEventListener('webglcontextlost', this.handleContextLost);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored);
+    window.addEventListener('resize', this.handleResize);
+
+    this.applyFocusLimits();
+    const view = this.getFocusView('island');
+    this.camera.position.copy(view.pos);
+    this.controls.target.copy(view.target);
+    this.controls.update();
+
+    this.applyDayNight(0);
+    this.emitHud();
+    this.tick();
+  }
+
+  // ==================== 場景 ====================
+
+  private buildOcean(): THREE.PlaneGeometry {
+    const geo = new THREE.PlaneGeometry(320, 320, 64, 64);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x3ab6e8,
+      roughness: 0.22,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.92,
+      flatShading: true,
+    });
+    const ocean = new THREE.Mesh(geo, mat);
+    ocean.position.y = -0.68;
+    ocean.receiveShadow = true;
+    this.scene.add(ocean);
+    return geo;
+  }
+
+  private buildSkyDecor(): void {
+    // 雲
+    const puffMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    for (let i = 0; i < 9; i++) {
+      const cloud = new THREE.Group();
+      for (let p = 0; p < 3; p++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(1.6 + (p === 1 ? 0.6 : 0), 12, 10), puffMat);
+        puff.position.set((p - 1) * 1.6, p === 1 ? 0.5 : 0, 0);
+        puff.scale.y = 0.72;
+        cloud.add(puff);
+      }
+      cloud.position.set(-70 + i * 17, 20 + (i % 3) * 3, -45 + (i % 4) * 9);
+      cloud.userData.speed = 0.5 + (i % 3) * 0.2;
+      this.scene.add(cloud);
+      this.clouds.push(cloud);
+    }
+
+    // 星空
+    const count = 420;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.42;
+      const r = 150 + Math.random() * 25;
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi) + 6;
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xfff8dc,
+      size: 1.1,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    const stars = new THREE.Points(geo, this.starMat);
+    stars.frustumCulled = false;
+    this.scene.add(stars);
+
+    // 月亮
+    this.moonMat = new THREE.MeshBasicMaterial({ color: 0xfff6d5, transparent: true, opacity: 0, fog: false });
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(4.2, 24, 24), this.moonMat);
+    moon.position.set(-60, 62, -110);
+    this.scene.add(moon);
+  }
+
+  private buildIslandTerrain(): void {
+    this.scene.add(buildPlaza(PLAZA_RADIUS));
+    // 溫泉與田園各放一座小島（咖啡吧原本就有自己的沙灘小島）
+    this.scene.add(buildIslet(ZONE_LAYOUT.onsen.center, 12.8, ZONE_LAYOUT.onsen.radius));
+    this.scene.add(buildIslet(ZONE_LAYOUT.farm.center, 15.6, ZONE_LAYOUT.farm.radius));
+    const cafeBeachCenter = ZONE_LAYOUT.cafe.center.clone().add(new THREE.Vector3(0, 0, 0.5));
+    this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, ZONE_LAYOUT.onsen.center, ZONE_LAYOUT.onsen.radius));
+    this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, ZONE_LAYOUT.farm.center, ZONE_LAYOUT.farm.radius));
+    this.scene.add(buildBridge(new THREE.Vector3(0, 0, 0), PLAZA_RADIUS, cafeBeachCenter, ZONE_LAYOUT.cafe.radius));
+  }
+
+  // ==================== 鏡頭 ====================
+
+  private getFocusView(id: FocusId): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const aspect = this.camera.aspect || 1.6;
+    if (id === 'island') {
+      const target = new THREE.Vector3(0, 0, 3);
+      const dir = new THREE.Vector3(0, 0.78, 1).normalize();
+      // 直式手機畫面比較窄，鏡頭要拉遠一點才看得到整座島
+      const dist = 98 * Math.max(1, 1.45 / aspect);
+      return { pos: target.clone().addScaledVector(dir, dist), target };
+    }
+    const zone = this.zones[id];
+    const center = ZONE_LAYOUT[id].center;
+    const target = zone.focusView.target.clone().add(center);
+    const offset = zone.focusView.pos.clone().sub(zone.focusView.target);
+    if (aspect < 1) offset.multiplyScalar(Math.min(1.7, 1 / aspect) * 0.92);
+    return { pos: target.clone().add(offset), target };
+  }
+
+  private applyFocusLimits(): void {
+    if (this.focus === 'island') {
+      this.controls.minDistance = 30;
+      this.controls.maxDistance = 190;
+    } else {
+      const v = this.zones[this.focus].focusView;
+      this.controls.minDistance = v.minDistance;
+      this.controls.maxDistance = v.maxDistance * (this.camera.aspect < 1 ? 1.7 : 1);
+    }
+    // 陰影範圍跟著目前看的區域
+    const d = this.focus === 'island' ? 52 : 22;
+    const cam = this.sunLight.shadow.camera;
+    cam.left = -d;
+    cam.right = d;
+    cam.top = d;
+    cam.bottom = -d;
+    cam.near = 2;
+    cam.far = 160;
+    cam.updateProjectionMatrix();
+  }
+
+  setFocus(id: FocusId): void {
+    this.focus = id;
+    this.applyFocusLimits();
+    this.flyGoal = this.getFocusView(id);
+    this.emitHud();
+  }
+
+  getFocus(): FocusId {
+    return this.focus;
+  }
+
+  // ==================== 日夜 ====================
+
+  private applyDayNight(dt: number): void {
+    this.cycleTime = (this.cycleTime + dt) % DAY_NIGHT_DURATION;
+    const p = this.cycleTime / DAY_NIGHT_DURATION;
+
+    let phase: TimeOfDayPhase = 'day';
+    if (p < 0.15) phase = 'dawn';
+    else if (p < 0.58) phase = 'day';
+    else if (p < 0.72) phase = 'sunset';
+    else if (p < 0.96) phase = 'night';
+    else phase = 'dawn';
+
+    let nightFactor = 0;
+    if (p >= 0.62 && p < 0.75) nightFactor = (p - 0.62) / 0.13;
+    else if (p >= 0.75 && p < 0.92) nightFactor = 1;
+    else if (p >= 0.92) nightFactor = 1 - (p - 0.92) / 0.12;
+    else if (p < 0.08) nightFactor = Math.max(0, 0.33 - (p / 0.08) * 0.33);
+    nightFactor = THREE.MathUtils.clamp(nightFactor, 0, 1);
+
+    if (p < 0.15) this.skyColor.lerpColors(SKY_DAWN, SKY_DAY, p / 0.15);
+    else if (p < 0.58) this.skyColor.copy(SKY_DAY);
+    else if (p < 0.66) this.skyColor.lerpColors(SKY_DAY, SKY_SUNSET, (p - 0.58) / 0.08);
+    else if (p < 0.73) this.skyColor.lerpColors(SKY_SUNSET, SKY_DUSK, (p - 0.66) / 0.07);
+    else if (p < 0.79) this.skyColor.lerpColors(SKY_DUSK, SKY_NIGHT, (p - 0.73) / 0.06);
+    else if (p < 0.93) this.skyColor.copy(SKY_NIGHT);
+    else this.skyColor.lerpColors(SKY_NIGHT, SKY_DAWN, (p - 0.93) / 0.07);
+    this.fog.color.copy(this.skyColor);
+
+    // 太陽繞著目前看的地方轉
+    const sunAngle = (p - 0.08) * Math.PI * 2;
+    const focusTarget = this.controls.target;
+    this.sunLight.target.position.copy(focusTarget);
+    this.sunLight.position.set(
+      focusTarget.x + Math.cos(sunAngle) * 40,
+      Math.max(14, Math.sin(sunAngle) * 48 + 16),
+      focusTarget.z + 28,
+    );
+
+    if (p >= 0.58 && p < 0.73) {
+      this.sunLight.color.lerpColors(SUN_DAY, SUN_SUNSET, Math.sin(((p - 0.58) / 0.15) * Math.PI));
+    } else if (nightFactor > 0.4) {
+      this.sunLight.color.lerpColors(SUN_SUNSET, SUN_NIGHT, (nightFactor - 0.4) / 0.6);
+    } else if (p < 0.15) {
+      this.sunLight.color.lerpColors(SUN_DAWN, SUN_DAY, p / 0.15);
+    } else {
+      this.sunLight.color.copy(SUN_DAY);
+    }
+
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.86, 0.3, nightFactor);
+    if (p >= 0.58 && p < 0.74) {
+      this.hemiLight.color.lerpColors(HEMI_SKY_DAY, HEMI_SKY_SUNSET, Math.sin(((p - 0.58) / 0.16) * Math.PI));
+    } else {
+      this.hemiLight.color.lerpColors(HEMI_SKY_DAY, HEMI_SKY_NIGHT, nightFactor);
+    }
+    this.hemiLight.groundColor.lerpColors(HEMI_GND_DAY, HEMI_GND_NIGHT, nightFactor);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.1, 0.34, nightFactor);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.35, 0.18, nightFactor);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.05, 0.86, nightFactor);
+
+    this.starMat.opacity = Math.max(0, (nightFactor - 0.35) / 0.65) * 0.92;
+    this.moonMat.opacity = nightFactor * 0.92;
+
+    this.dayNight = { p, phase, nightFactor, cycleTime: this.cycleTime };
+    this.onsen?.setDayNight(this.dayNight);
+    this.cafe?.setDayNight(this.dayNight);
+    this.farm?.setDayNight(this.dayNight);
+  }
+
+  /** 直接跳到下一個時段（清晨→白天→黃昏→夜晚） */
+  skipTimeOfDay(): void {
+    const p = this.cycleTime / DAY_NIGHT_DURATION;
+    if (p < 0.15 || p >= 0.96) this.cycleTime = DAY_NIGHT_DURATION * 0.35;
+    else if (p < 0.58) this.cycleTime = DAY_NIGHT_DURATION * 0.64;
+    else if (p < 0.72) this.cycleTime = DAY_NIGHT_DURATION * 0.84;
+    else this.cycleTime = DAY_NIGHT_DURATION * 0.06;
+    this.applyDayNight(0);
+    this.emitHud();
+  }
+
+  // ==================== 迴圈 ====================
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const time = this.clock.elapsedTime;
+
+    if (this.flyGoal) {
+      const k = 1 - Math.exp(-3.6 * dt);
+      this.camera.position.lerp(this.flyGoal.pos, k);
+      this.controls.target.lerp(this.flyGoal.target, k);
+      if (
+        this.camera.position.distanceToSquared(this.flyGoal.pos) < 0.01 &&
+        this.controls.target.distanceToSquared(this.flyGoal.target) < 0.01
+      ) {
+        this.camera.position.copy(this.flyGoal.pos);
+        this.controls.target.copy(this.flyGoal.target);
+        this.flyGoal = null;
+      }
+    }
+    this.controls.update();
+
+    // 海浪與雲
+    const pos = this.oceanGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, Math.sin(x * 0.25 + time * 1.4) * 0.14 + Math.cos(z * 0.22 + time * 1.1) * 0.12);
+    }
+    pos.needsUpdate = true;
+    this.clouds.forEach((c) => {
+      c.position.x += (c.userData.speed as number) * dt;
+      if (c.position.x > 90) c.position.x = -90;
+    });
+
+    this.applyDayNight(dt);
+    this.onsen.update(dt, time);
+    this.cafe.update(dt, time);
+    this.farm.update(dt, time);
+
+    this.renderer.render(this.scene, this.camera);
+    this.onsen.postRender();
+    this.cafe.postRender();
+    this.farm.postRender();
+
+    this.hudTimer += dt;
+    if (this.hudTimer > 0.5) {
+      this.hudTimer = 0;
+      this.emitHud();
+    }
+
+    if (this.isSoftwareGl) this.afterDraw(this.tick);
+    else this.frameId = requestAnimationFrame(this.tick);
+  };
+
+  private emitHud(): void {
+    this.callbacks.onIslandHud({
+      coins: this.wallet.coins,
+      focus: this.focus,
+      phase: this.dayNight.phase,
+      cycleProgress: this.dayNight.p,
+      nightFactor: this.dayNight.nightFactor,
+      soundEnabled: this.soundEnabled,
+    });
+  }
+
+  // ==================== 操作 ====================
+
+  private unlockAudioOnce(): void {
+    if (this.audioUnlocked) return;
+    this.audioUnlocked = true;
+    Object.values(this.zones).forEach((z) => z.unlockAudio());
+  }
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.unlockAudioOnce();
+    this.pointerDown = { x: e.clientX, y: e.clientY };
+    if (this.focus !== 'island') this.zones[this.focus].onPointerDown(e);
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (this.focus !== 'island') {
+      this.zones[this.focus].onPointerUp(e);
+      return;
+    }
+    // 全島畫面：點一下某個區域就飛過去
+    const dist = Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y);
+    if (dist > 7) return;
+    const zone = this.pickZoneAt(e.clientX, e.clientY);
+    if (zone) this.setFocus(zone);
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (this.focus !== 'island') {
+      this.zones[this.focus].onPointerMove(e);
+    } else {
+      this.renderer.domElement.style.cursor = this.pickZoneAt(e.clientX, e.clientY) ? 'pointer' : 'grab';
+    }
+  };
+
+  private pickZoneAt(clientX: number, clientY: number): ZoneId | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return null;
+    let best: ZoneId | null = null;
+    let bestD = Infinity;
+    (Object.keys(ZONE_LAYOUT) as ZoneId[]).forEach((id) => {
+      const d = Math.hypot(hit.x - ZONE_LAYOUT[id].center.x, hit.z - ZONE_LAYOUT[id].center.z);
+      if (d < ZONE_LAYOUT[id].radius + 1 && d < bestD) {
+        best = id;
+        bestD = d;
+      }
+    });
+    return best;
+  }
+
+  private handleResize = (): void => {
+    if (this.disposed) return;
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.applyFocusLimits();
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.callbacks.onContextLost(true);
+  };
+
+  private handleContextRestored = (): void => {
+    this.callbacks.onContextLost(false);
+  };
+
+  toggleSound(): void {
+    this.setSoundEnabled(!this.soundEnabled);
+  }
+
+  setSoundEnabled(on: boolean): void {
+    this.soundEnabled = on;
+    Object.values(this.zones).forEach((z) => z.setSoundEnabled(on));
+    this.emitHud();
+  }
+
+  // ==================== 存檔 ====================
+
+  toSaveData(): IslandSave {
+    return {
+      v: 1,
+      coins: this.wallet.coins,
+      cycleTime: this.cycleTime,
+      soundEnabled: this.soundEnabled,
+      onsen: this.onsen.toSaveData(),
+      cafe: this.cafe.toSaveData(),
+      farm: this.farm.toSaveData(),
+    };
+  }
+
+  applySaveData(d: IslandSave | null): boolean {
+    if (!d || d.v !== 1) return false;
+    // 各區域讀檔時會暫時動用金幣來重建設施，最後再還原共用金幣
+    try { this.onsen.applySaveData(d.onsen); } catch { /* 單一區域讀檔失敗不影響其他區域 */ }
+    try { this.cafe.applySaveData(d.cafe); } catch { /* 同上 */ }
+    try { this.farm.applySaveData(d.farm); } catch { /* 同上 */ }
+    this.wallet.coins = d.coins;
+    if (Number.isFinite(d.cycleTime)) this.cycleTime = d.cycleTime % DAY_NIGHT_DURATION;
+    this.setSoundEnabled(d.soundEnabled !== false);
+    this.applyDayNight(0);
+    this.emitHud();
+    return true;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointermove', this.handlePointerMove);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    window.removeEventListener('resize', this.handleResize);
+    Object.values(this.zones).forEach((z) => z.dispose());
+    this.controls.dispose();
+    this.envRT.dispose();
+    this.renderer.dispose();
+    if (dom.parentNode === this.container) this.container.removeChild(dom);
+  }
+}
