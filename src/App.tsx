@@ -63,6 +63,7 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
   const [dockOpen, setDockOpen] = useState(true);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   const pushToast = useCallback((text: string) => {
     const id = ++idRef.current;
@@ -74,6 +75,10 @@ export default function App() {
     const mount = mountRef.current;
     const overlay = overlayRef.current;
     if (!mount || !overlay) return;
+    const onError = (e: ErrorEvent) => setErrorText(String(e.message || e.error).slice(0, 200));
+    const onRejection = (e: PromiseRejectionEvent) => setErrorText(String(e.reason).slice(0, 200));
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
     let engine: IslandEngine;
     try {
       engine = new IslandEngine(mount, overlay, {
@@ -90,9 +95,13 @@ export default function App() {
         onToast: pushToast,
         onContextLost: setContextLost,
       });
-    } catch {
+    } catch (err) {
       setWebglFailed(true);
-      return;
+      setErrorText(String(err).slice(0, 200));
+      return () => {
+        window.removeEventListener('error', onError);
+        window.removeEventListener('unhandledrejection', onRejection);
+      };
     }
     engineRef.current = engine;
     if (import.meta.env.VITE_TEST === '1') window.__island = engine;
@@ -102,6 +111,8 @@ export default function App() {
       if (!savingDisabled) writeSave(SAVE_KEY, engine.toSaveData());
     });
     return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
       stop();
       engine.dispose();
       engineRef.current = null;
@@ -254,6 +265,16 @@ export default function App() {
         </div>
       )}
 
+      {errorText && !webglFailed && (
+        <button
+          type="button"
+          onClick={() => setErrorText(null)}
+          className="absolute top-16 right-2 z-[45] max-w-[80vw] rounded-xl bg-[#7f1d1d]/90 px-3 py-1.5 text-left text-[11px] text-white"
+        >
+          ⚠️ 發生錯誤（截圖給我看，點一下關閉）：{errorText}
+        </button>
+      )}
+
       {(contextLost || webglFailed) && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#fffdf5]/95 p-6 text-center">
           <div className="max-w-sm rounded-3xl border-2 border-[#5a3e2b] bg-white p-5">
@@ -263,6 +284,7 @@ export default function App() {
                 ? '這個瀏覽器無法啟動 3D 繪圖（WebGL），請開啟硬體加速或換個瀏覽器。'
                 : '瀏覽器暫停了 3D 繪圖，進度已自動存好，重新整理就能繼續。'}
             </p>
+            {webglFailed && errorText && <p className="mb-3 text-[11px] break-all text-[#9a3412]">{errorText}</p>}
             <button
               type="button"
               onClick={() => window.location.reload()}
