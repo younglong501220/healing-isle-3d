@@ -47,6 +47,13 @@ export class WeatherSystem {
   blossomAmount = 0;
   private area = 40;
 
+  /** 畫質：粒子數量比例（1 = 全部） */
+  setDensity(f: number): void {
+    const k = Math.min(1, Math.max(0.1, f));
+    this.rainMesh.count = Math.round(RAIN_COUNT * k);
+    this.petalMesh.count = Math.round(PETAL_COUNT * k);
+  }
+
   constructor(private onChange: (w: IslandWeather, auto: boolean) => void) {
     const rainGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.9, 3);
     this.rainMat = new THREE.MeshBasicMaterial({ color: 0xd4f1ff, transparent: true, opacity: 0, depthWrite: false });
@@ -127,7 +134,7 @@ export class WeatherSystem {
     this.rainMesh.visible = this.rainMat.opacity > 0.02;
     if (this.rainMesh.visible) {
       const scale = this.area / 40;
-      for (let i = 0; i < RAIN_COUNT; i++) {
+      for (let i = 0; i < this.rainMesh.count; i++) {
         const d = this.rain[i];
         d.y -= d.s * dt;
         if (d.y < -0.5) {
@@ -149,7 +156,7 @@ export class WeatherSystem {
     this.petalMesh.visible = this.petalMat.opacity > 0.02;
     if (this.petalMesh.visible) {
       const scale = Math.max(1, this.area / 34);
-      for (let i = 0; i < PETAL_COUNT; i++) {
+      for (let i = 0; i < this.petalMesh.count; i++) {
         const p = this.petals[i];
         p.y -= p.s * 1.1 * dt;
         p.x += (0.012 + Math.sin(time * 1.3 + p.ph) * 0.008) * dt;

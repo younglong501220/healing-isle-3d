@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, CircleHelp, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleHelp } from 'lucide-react';
 import { IslandEngine, type IslandHud, type IslandSave } from './island/IslandEngine';
 import { PANTRY_META, type FocusId, type PantryId, type ZoneId } from './island/host';
 import type { HudSnapshot as OnsenHud } from './zones/onsen/types';
@@ -10,7 +10,7 @@ import { OnsenPanel } from './ui/OnsenPanel';
 import { CafePanel } from './ui/CafePanel';
 import { FarmPanel } from './ui/FarmPanel';
 import { OverviewPanel } from './ui/OverviewPanel';
-import { MusicControl } from './ui/MusicControl';
+import { SettingsControl } from './ui/SettingsControl';
 import { GuideModal } from './ui/GuideModal';
 import { musicPlayer } from './audio/musicPlayer';
 import { ISLAND_WEATHER } from './island/weather';
@@ -183,62 +183,48 @@ export default function App() {
 
       {/* 頂部列 */}
       <header className="pointer-events-none absolute top-0 right-0 left-0 z-20 flex flex-wrap items-start justify-between gap-1.5 p-2 sm:p-3">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border-2 border-[#5a3e2b] bg-[#fffdf5]/95 px-2.5 py-1.5 shadow-md">
+        <div className="pointer-events-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border-2 border-[#5a3e2b] bg-[#fffdf5]/95 px-2.5 py-1.5 shadow-md max-sm:gap-x-1.5 max-sm:px-2 max-sm:py-1">
           <span className="hidden text-[15px] font-black whitespace-nowrap sm:inline">🏝️ 療癒島嶼</span>
-          <span data-testid="coins" className="rounded-xl bg-[#fff4c2] px-2 py-0.5 text-[15px] font-black text-[#c2620c] tabular-nums">
+          <span data-testid="coins" className="rounded-xl bg-[#fff4c2] px-2 py-0.5 text-[15px] font-black text-[#c2620c] tabular-nums max-sm:px-1.5 max-sm:text-[14px]">
             💰 {coins}
           </span>
-          <span data-testid="pantry" title="田園食材（咖啡吧和溫泉會用到）" className="text-[12.5px] font-bold whitespace-nowrap tabular-nums">
+          <span data-testid="pantry" title="田園食材（咖啡吧和溫泉會用到）" className="text-[12.5px] font-bold whitespace-nowrap tabular-nums max-sm:text-[11.5px]">
             {(Object.keys(PANTRY_META) as PantryId[]).map((id) => `${PANTRY_META[id].emoji}${pantry[id]}`).join(' ')}
           </span>
           <button
             type="button"
             onClick={() => engineRef.current?.skipTimeOfDay()}
             title="快轉到下一個時段"
-            className="min-h-[32px] rounded-xl border border-[#c9a673] px-2 text-[12.5px] font-bold whitespace-nowrap"
+            className="min-h-[32px] min-w-[32px] rounded-xl border border-[#c9a673] px-2 text-[12.5px] font-bold whitespace-nowrap max-sm:px-1.5"
           >
-            {phase.icon} {phase.label}
+            {phase.icon}<span className="max-sm:hidden"> {phase.label}</span>
           </button>
           <button
             type="button"
             data-testid="weather-button"
             onClick={() => engineRef.current?.cycleWeather()}
             title={`天氣：${weatherSpec.label}（點一下換天氣）`}
-            className="min-h-[32px] rounded-xl border border-[#c9a673] px-2 text-[12.5px] font-bold whitespace-nowrap"
+            className="min-h-[32px] min-w-[32px] rounded-xl border border-[#c9a673] px-2 text-[12.5px] font-bold whitespace-nowrap max-sm:px-1.5"
           >
-            {weatherSpec.emoji} {weatherSpec.label}
+            {weatherSpec.emoji}<span className="max-sm:hidden"> {weatherSpec.label}</span>
           </button>
         </div>
-        <div className="pointer-events-auto flex items-center gap-1.5">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             data-testid="guide-button"
             aria-label="玩法說明"
             title="玩法說明"
             onClick={() => setGuideOpen(true)}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
+            className="flex h-10 w-10 max-sm:h-9 max-sm:w-9 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
           >
             <CircleHelp className="h-5 w-5" />
           </button>
-          <MusicControl />
-          <button
-            type="button"
-            aria-label={island?.soundEnabled === false ? '開啟音效' : '關閉音效'}
-            title="音效"
-            onClick={() => engineRef.current?.toggleSound()}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
-          >
-            {island?.soundEnabled === false ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-          </button>
-          <button
-            type="button"
-            aria-label="重新開始"
-            title="重新開始（清除存檔）"
-            onClick={restart}
-            className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#5a3e2b] bg-[#fffdf5]/95 shadow-md"
-          >
-            <RotateCcw className="h-4.5 w-4.5" />
-          </button>
+          <SettingsControl
+            soundEnabled={island?.soundEnabled !== false}
+            onToggleSound={() => engineRef.current?.toggleSound()}
+            onRestart={restart}
+          />
         </div>
       </header>
 
@@ -265,7 +251,7 @@ export default function App() {
               type="button"
               data-testid={`tab-${t.id}`}
               onClick={() => go(t.id)}
-              className={`min-h-[38px] rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap transition ${
+              className={`min-h-[38px] rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap transition max-sm:px-2.5 [@media(max-height:500px)]:min-h-[32px] ${
                 focus === t.id ? 'bg-[#5a3e2b] text-[#fffdf5]' : 'text-[#5a3e2b]'
               }`}
             >
@@ -276,13 +262,13 @@ export default function App() {
             type="button"
             aria-label={dockOpen ? '收起操作列' : '展開操作列'}
             onClick={() => setDockOpen((v) => !v)}
-            className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full text-[#5a3e2b]"
+            className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full text-[#5a3e2b] [@media(max-height:500px)]:h-[32px]"
           >
             {dockOpen ? <ChevronDown className="h-5 w-5" /> : <ChevronUp className="h-5 w-5" />}
           </button>
         </div>
         {dockOpen && (
-          <div className="pointer-events-auto w-full max-w-[980px] rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm">
+          <div data-testid="dock-panel" className="pointer-events-auto max-h-[46dvh] w-full max-w-[980px] overflow-y-auto overscroll-contain rounded-3xl border-2 border-[#5a3e2b] bg-[#fff8ea]/93 px-2.5 py-2 shadow-lg backdrop-blur-sm [@media(max-height:500px)]:max-h-[40dvh] [@media(max-height:500px)]:py-1.5">
             {focus === 'island' && <OverviewPanel
                 onGo={(id: ZoneId) => go(id)}
                 visitors={island?.visitors ?? 0}

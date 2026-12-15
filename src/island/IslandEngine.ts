@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { qualityStore, QUALITY_SPECS, type Quality } from './quality';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OnsenEngine } from '../zones/onsen/OnsenEngine';
@@ -148,6 +149,12 @@ export class IslandEngine {
   private frameId = 0;
   private disposed = false;
   private hudTimer = 0;
+  private quality: Quality = 'high';
+  private oceanFrame = 0;
+  private fpsFrames = 0;
+  private fpsTime = 0;
+  private fpsWarmup = 6;
+  private unsubQuality: (() => void) | null = null;
   private raycaster = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -267,6 +274,9 @@ export class IslandEngine {
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('resize', this.handleResize);
+
+    this.applyQuality(qualityStore.get());
+    this.unsubQuality = qualityStore.subscribe((q) => this.applyQuality(q));
 
     this.applyFocusLimits();
     const view = this.getFocusView('island');
@@ -591,7 +601,9 @@ export class IslandEngine {
 
   private tick = (): void => {
     if (this.disposed) return;
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.1);
+    this.watchFps(rawDt);
     const time = this.clock.elapsedTime;
 
     if (this.flyGoal) {
@@ -610,13 +622,16 @@ export class IslandEngine {
     this.controls.update();
 
     // 海浪與雲
-    const pos = this.oceanGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      pos.setY(i, Math.sin(x * 0.25 + time * 1.4) * 0.14 + Math.cos(z * 0.22 + time * 1.1) * 0.12);
+    this.oceanFrame = (this.oceanFrame + 1) % QUALITY_SPECS[this.quality].oceanEvery;
+    if (this.oceanFrame === 0) {
+      const pos = this.oceanGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        pos.setY(i, Math.sin(x * 0.25 + time * 1.4) * 0.14 + Math.cos(z * 0.22 + time * 1.1) * 0.12);
+      }
+      pos.needsUpdate = true;
     }
-    pos.needsUpdate = true;
     this.clouds.forEach((c) => {
       c.position.x += (c.userData.speed as number) * dt;
       if (c.position.x > 90) c.position.x = -90;
@@ -830,6 +845,67 @@ export class IslandEngine {
     return best;
   }
 
+  /** 套用畫質：解析度、影子、粒子數量 */
+  private applyQuality(q: Quality): void {
+    this.quality = this.isSoftwareGl ? 'low' : q;
+    const spec = QUALITY_SPECS[this.quality];
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio));
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+
+    const shadows = spec.shadows && !this.isSoftwareGl;
+    const shadowChanged = this.renderer.shadowMap.enabled !== shadows;
+    this.renderer.shadowMap.enabled = shadows;
+    this.renderer.shadowMap.type = this.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.scene.traverse((obj) => {
+      const light = obj as THREE.DirectionalLight;
+      if (light.isDirectionalLight && light.castShadow && light.shadow.mapSize.x !== spec.shadowSize) {
+        light.shadow.mapSize.set(spec.shadowSize, spec.shadowSize);
+        light.shadow.map?.dispose();
+        light.shadow.map = null;
+      }
+      if (shadowChanged) {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => {
+            if (m) m.needsUpdate = true;
+          });
+        }
+      }
+    });
+    this.weather?.setDensity(spec.particles);
+    this.oceanFrame = 0;
+  }
+
+  /** 太卡時（使用者沒自己選畫質）自動降一級 */
+  private watchFps(rawDt: number): void {
+    if (this.isSoftwareGl || !qualityStore.isAuto() || this.quality === 'low') return;
+    if (rawDt > 0.5 || document.hidden) {
+      this.fpsFrames = 0;
+      this.fpsTime = 0;
+      return;
+    }
+    if (this.fpsWarmup > 0) {
+      this.fpsWarmup -= rawDt;
+      return;
+    }
+    this.fpsFrames++;
+    this.fpsTime += rawDt;
+    if (this.fpsTime < 5) return;
+    const fps = this.fpsFrames / this.fpsTime;
+    this.fpsFrames = 0;
+    this.fpsTime = 0;
+    if (fps < 28) {
+      const next = qualityStore.stepDown();
+      if (next) {
+        this.fpsWarmup = 4;
+        this.callbacks.onToast(next === 'low' ? '🔋 畫面有點卡，已改成省電畫質（可在 ⚙️ 設定改回來）' : '🌤️ 畫面有點卡，已改成標準畫質（可在 ⚙️ 設定改回來）');
+      }
+    }
+  }
+
   private handleResize = (): void => {
     if (this.disposed) return;
     const width = this.container.clientWidth || window.innerWidth;
@@ -908,6 +984,7 @@ export class IslandEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('resize', this.handleResize);
+    this.unsubQuality?.();
     this.visitors.dispose();
     this.decor.dispose();
     Object.values(this.zones).forEach((z) => z.dispose());
