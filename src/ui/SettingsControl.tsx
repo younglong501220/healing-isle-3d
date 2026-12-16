@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Settings } from 'lucide-react';
 import { MUSIC_MODES, musicPlayer, type MusicMode } from '../audio/musicPlayer';
+import { buildId } from './UpdateBanner';
 import { QUALITY_OPTIONS, qualityStore, type Quality } from '../island/quality';
 
 interface Props {
@@ -87,6 +88,9 @@ export function SettingsControl({ soundEnabled, onToggleSound, onRestart }: Prop
             >
               <RotateCcw className="h-4 w-4" /> 重新開始（清除存檔）
             </button>
+            <div className="px-1 pt-0.5 text-right text-[10.5px] text-[#a48a74]" data-testid="build-id">
+              版本 {buildId}
+            </div>
           </div>
         </>
       )}

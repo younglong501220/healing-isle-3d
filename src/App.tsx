@@ -11,6 +11,7 @@ import { CafePanel } from './ui/CafePanel';
 import { FarmPanel } from './ui/FarmPanel';
 import { OverviewPanel } from './ui/OverviewPanel';
 import { SettingsControl } from './ui/SettingsControl';
+import { UpdateBanner } from './ui/UpdateBanner';
 import { GuideModal } from './ui/GuideModal';
 import { musicPlayer } from './audio/musicPlayer';
 import { ISLAND_WEATHER } from './island/weather';
@@ -256,6 +257,7 @@ export default function App() {
       </header>
 
       {guideOpen && <GuideModal onClose={closeGuide} />}
+      <UpdateBanner />
 
       {/* 提示訊息 */}
       <div className="pointer-events-none absolute top-16 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-1.5">

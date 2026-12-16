@@ -49,7 +49,8 @@ class MusicPlayer {
   /** 每首曲子固定一個播放器，重複使用，不會多開 */
   private els = new Map<TrackId, HTMLAudioElement>();
   private current: TrackId | null = null;
-  private fading = new Set<HTMLAudioElement>();
+  /** 正在淡出的曲子，以及開始淡出的時間 */
+  private fading = new Map<HTMLAudioElement, number>();
   private unlocked = false;
   private canFade = true;
   private listeners = new Set<(mode: MusicMode) => void>();
@@ -168,9 +169,12 @@ class MusicPlayer {
     }
     const old = this.current ? this.getEl(this.current) : null;
     this.current = want;
-    if (old) {
-      if (this.canFade) this.fading.add(old);
-      else old.pause();
+    if (old && this.canFade) this.fading.set(old, performance.now());
+    if (!this.canFade) {
+      // 不能淡出的手機：除了要播的那首，其他全部停下來（保險起見全部檢查一遍）
+      this.els.forEach((el, id) => {
+        if (id !== want) el.pause();
+      });
     }
     if (want) {
       const el = this.getEl(want);
@@ -191,9 +195,11 @@ class MusicPlayer {
       this.lastTime = now;
       const delta = (dt / FADE_SECONDS) * VOLUME;
       let busy = false;
-      this.fading.forEach((el) => {
+      this.fading.forEach((startedAt, el) => {
         el.volume = Math.min(1, Math.max(0, el.volume - delta));
-        if (el.volume <= 0.001) {
+        // 音量改不動的瀏覽器（淡出永遠不會結束）：時間到就直接停
+        const tooLong = now - startedAt > FADE_SECONDS * 2000;
+        if (el.volume <= 0.001 || tooLong) {
           el.pause();
           this.fading.delete(el);
         } else busy = true;
